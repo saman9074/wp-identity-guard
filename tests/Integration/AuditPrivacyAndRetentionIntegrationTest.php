@@ -191,6 +191,48 @@ final class AuditPrivacyAndRetentionIntegrationTest extends TestCase {
 	}
 
 	/**
+	 * Insert a persisted VERIFIED Shahkar evidence row in wpig_verifications and issue an evidence-backed grant.
+	 *
+	 * @param string        $secret  32+ byte authority secret.
+	 * @param ProfileRecord $profile Target profile record.
+	 * @return VerificationAuthorityGrant
+	 */
+	private function make_verified_shahkar_grant( string $secret, ProfileRecord $profile ): VerificationAuthorityGrant {
+		$blog_id       = max( 1, (int) get_current_blog_id() );
+		$evidence_repo = new \WPIG\Verification\VerificationEvidenceRepository( $this->wpdb );
+		$pending       = $evidence_repo->create_pending_attempt(
+			$profile->wp_user_id,
+			$profile->identity_version,
+			$profile->mobile_version,
+			$profile->card_version,
+			\WPIG\Verification\VerificationOperation::SHAHKAR,
+			'api_ir',
+			hash( 'sha256', $profile->wp_user_id . ':' . bin2hex( random_bytes( 8 ) ) ),
+			(string) $profile->national_code_hmac
+		);
+		$verified      = $evidence_repo->complete_shahkar_attempt(
+			$pending->id,
+			$profile->wp_user_id,
+			\WPIG\Verification\ShahkarMatchResult::matched( 'api_ir', '550e8400-e29b-41d4-a716-446655440000', 200, 'sh_ref_test', 45 ),
+			'2027-11-15 00:00:00',
+			$profile->identity_version,
+			$profile->mobile_version
+		);
+
+		return VerificationAuthorityGrant::issue_from_verified_evidence(
+			$secret,
+			$verified,
+			$blog_id,
+			$profile->wp_user_id,
+			$profile->identity_version,
+			$profile->mobile_version,
+			(string) $profile->national_code_hmac,
+			gmdate( 'Y-m-d H:i:s' ),
+			60
+		);
+	}
+
+	/**
 	 * 1. Verify AuditRepository + AuditService persistence in MariaDB, metadata allowlists,
 	 *    sensitive data rejection, and AdminController / ProfileAccessBoundary audit wiring.
 	 */
@@ -230,17 +272,9 @@ final class AuditPrivacyAndRetentionIntegrationTest extends TestCase {
 			new SensitiveValue( self::synthetic_mobile_1() ),
 			new SensitiveValue( '1371/03/15' )
 		);
-		$profile_repo->record_mobile_verified( $subscriber_id, $profile->mobile_version );
+		$profile = $profile_repo->record_mobile_verified( $subscriber_id, $profile->mobile_version );
 
-		$grant = VerificationAuthorityGrant::issue(
-			$secret,
-			max( 1, (int) get_current_blog_id() ),
-			$subscriber_id,
-			$profile->identity_version,
-			$profile->mobile_version,
-			'2027-11-15 00:00:00',
-			60
-		);
+		$grant = $this->make_verified_shahkar_grant( $secret, $profile );
 
 		$bound = $boundary->bind_verified_identity(
 			$subscriber_id,
@@ -294,17 +328,9 @@ final class AuditPrivacyAndRetentionIntegrationTest extends TestCase {
 			new SensitiveValue( self::synthetic_mobile_2() ),
 			new SensitiveValue( '1372/04/20' )
 		);
-		$profile_repo->record_mobile_verified( $customer_id, $cust_profile->mobile_version );
+		$cust_profile = $profile_repo->record_mobile_verified( $customer_id, $cust_profile->mobile_version );
 
-		$cust_grant = VerificationAuthorityGrant::issue(
-			$secret,
-			max( 1, (int) get_current_blog_id() ),
-			$customer_id,
-			$cust_profile->identity_version,
-			$cust_profile->mobile_version,
-			'2027-11-15 00:00:00',
-			60
-		);
+		$cust_grant = $this->make_verified_shahkar_grant( $secret, $cust_profile );
 
 		try {
 			$boundary->bind_verified_identity(
@@ -381,23 +407,15 @@ final class AuditPrivacyAndRetentionIntegrationTest extends TestCase {
 			array( 'identity_verification', 'card_ownership' )
 		);
 
-		$p1 = $boundary->create_own_profile(
+		$p1           = $boundary->create_own_profile(
 			$bound_uid,
 			$bound_uid,
 			new SensitiveValue( $raw_nc_1 ),
 			new SensitiveValue( $raw_mob_1 ),
 			new SensitiveValue( $raw_bd_1 )
 		);
-		$profile_repo->record_mobile_verified( $bound_uid, $p1->mobile_version );
-		$grant        = VerificationAuthorityGrant::issue(
-			$secret,
-			max( 1, (int) get_current_blog_id() ),
-			$bound_uid,
-			$p1->identity_version,
-			$p1->mobile_version,
-			'2027-11-15 00:00:00',
-			60
-		);
+		$p1           = $profile_repo->record_mobile_verified( $bound_uid, $p1->mobile_version );
+		$grant        = $this->make_verified_shahkar_grant( $secret, $p1 );
 		$bound_record = $boundary->bind_verified_identity(
 			$bound_uid,
 			$bound_uid,
@@ -702,7 +720,7 @@ final class AuditPrivacyAndRetentionIntegrationTest extends TestCase {
 			new SensitiveValue( self::synthetic_mobile_1() ),
 			new SensitiveValue( '1371/03/15' )
 		);
-		$profile_repo->record_mobile_verified( $subscriber_id, $profile->mobile_version );
+		$profile = $profile_repo->record_mobile_verified( $subscriber_id, $profile->mobile_version );
 
 		// 3a. Passing boolean true when no consent row exists in MariaDB fails closed.
 		try {
@@ -756,15 +774,7 @@ final class AuditPrivacyAndRetentionIntegrationTest extends TestCase {
 		self::assertSame( 1, $audit_repo->count_events( AuditService::EVENT_IDENTITY_DECRYPTED ) );
 
 		// 4. Cross-process VerificationAuthorityGrant rejection in MariaDB integration:
-		$cross_worker_grant = VerificationAuthorityGrant::issue(
-			$secret,
-			max( 1, (int) get_current_blog_id() ),
-			$subscriber_id,
-			$profile->identity_version,
-			$profile->mobile_version,
-			'2027-11-15 00:00:00',
-			60
-		);
+		$cross_worker_grant = $this->make_verified_shahkar_grant( $secret, $profile );
 		VerificationAuthorityGrant::rotate_process_token_for_testing();
 		try {
 			$boundary->bind_verified_identity(
@@ -782,15 +792,7 @@ final class AuditPrivacyAndRetentionIntegrationTest extends TestCase {
 
 		// 3d. Withdraw consent in MariaDB: subsequent binding attempt with valid same-process grant fails closed!
 		$consent_repo->withdraw_consent( $subscriber_id, $subscriber_id );
-		$same_worker_grant = VerificationAuthorityGrant::issue(
-			$secret,
-			max( 1, (int) get_current_blog_id() ),
-			$subscriber_id,
-			$profile->identity_version,
-			$profile->mobile_version,
-			'2027-11-15 00:00:00',
-			60
-		);
+		$same_worker_grant = $this->make_verified_shahkar_grant( $secret, $profile );
 		try {
 			$boundary->bind_verified_identity(
 				$subscriber_id,

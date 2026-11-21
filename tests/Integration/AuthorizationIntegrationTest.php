@@ -192,7 +192,7 @@ final class AuthorizationIntegrationTest extends TestCase {
 	 */
 	private function truncate_profiles_table(): void {
 		$tables = SchemaDefinition::get_table_names( $this->wpdb->prefix );
-		foreach ( array( 'wpig_profiles', 'wpig_consents' ) as $logical_table ) {
+		foreach ( array( 'wpig_profiles', 'wpig_consents', 'wpig_verifications' ) as $logical_table ) {
 			$table = $tables[ $logical_table ];
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$this->wpdb->query( "DELETE FROM `{$table}`" );
@@ -467,14 +467,67 @@ final class AuthorizationIntegrationTest extends TestCase {
 			self::assertSame( AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED, $e->get_safe_code() );
 		}
 
-		// 7c. Authentic grant issued by trusted verification service succeeds when consent is active, and cannot be replayed.
-		$valid_grant  = VerificationAuthorityGrant::issue(
+		// 7b-legacy. Evidence-free legacy grant fails closed even with authentic authority secret (P01-REV-001).
+		$evidence_free_grant = VerificationAuthorityGrant::issue(
 			self::TEST_AUTHORITY_SECRET,
 			1,
 			$user_a_id,
 			1,
 			1,
 			'2027-11-14 12:05:00'
+		);
+		try {
+			$boundary->bind_verified_identity( $user_a_id, $user_a_id, 1, 1, $evidence_free_grant, true );
+			self::fail( 'Evidence-free legacy VerificationAuthorityGrant must fail closed.' );
+		} catch ( AuthorizationException $e ) {
+			self::assertSame( AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED, $e->get_safe_code() );
+		}
+
+		// 7c. Authentic grant backed by persisted VERIFIED Shahkar evidence succeeds when consent is active, and cannot be replayed.
+		$profile_a_current = $repo->find_by_user_id( $user_a_id );
+		self::assertNotNull( $profile_a_current );
+		$evidence_repo = new \WPIG\Verification\VerificationEvidenceRepository(
+			$this->wpdb,
+			static fn(): string => '2026-11-14 12:05:00',
+			static fn(): int => 1
+		);
+		$pending_ev    = $evidence_repo->create_pending_attempt(
+			$user_a_id,
+			1,
+			1,
+			1,
+			\WPIG\Verification\VerificationOperation::SHAHKAR,
+			'api_ir',
+			\WPIG\Verification\VerificationEvidenceRepository::build_idempotency_key(
+				1,
+				$user_a_id,
+				\WPIG\Verification\VerificationOperation::SHAHKAR,
+				1,
+				1,
+				1,
+				(string) $profile_a_current->national_code_hmac,
+				'auth_int_sh_a'
+			),
+			(string) $profile_a_current->national_code_hmac
+		);
+		$verified_ev   = $evidence_repo->complete_shahkar_attempt(
+			$pending_ev->id,
+			$user_a_id,
+			\WPIG\Verification\ShahkarMatchResult::matched( 'api_ir', '550e8400-e29b-41d4-a716-446655440000', 200, 'sh_ref_a', 50 ),
+			'2027-11-14 12:05:00',
+			1,
+			1
+		);
+
+		$valid_grant  = VerificationAuthorityGrant::issue_from_verified_evidence(
+			self::TEST_AUTHORITY_SECRET,
+			$verified_ev,
+			1,
+			$user_a_id,
+			1,
+			1,
+			(string) $profile_a_current->national_code_hmac,
+			'2026-11-14 12:05:00'
 		);
 		$bound_record = $boundary->bind_verified_identity( $user_a_id, $user_a_id, 1, 1, $valid_grant, true );
 		self::assertTrue( $bound_record->is_bound() );

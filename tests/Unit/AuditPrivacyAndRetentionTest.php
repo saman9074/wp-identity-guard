@@ -389,6 +389,16 @@ final class AuditPrivacyAndRetentionTest extends TestCase {
 					return $this->profile_rows[ $uid ] ?? null;
 				}
 
+				if ( str_contains( $sql, $this->prefix . 'wpig_verifications' ) && preg_match( '/WHERE id = (\d+)/', $sql, $m ) ) {
+					$vid = (int) $m[1];
+					foreach ( $this->verification_rows as $row ) {
+						if ( (int) $row['id'] === $vid ) {
+							return $row;
+						}
+					}
+					return null;
+				}
+
 				return null;
 			}
 
@@ -1210,6 +1220,26 @@ final class AuditPrivacyAndRetentionTest extends TestCase {
 			'updated_at'               => '2026-11-15 10:00:00',
 		);
 
+		$wpdb->verification_rows[] = array(
+			'id'                 => 501,
+			'wp_user_id'         => 11,
+			'identity_version'   => 1,
+			'mobile_version'     => 1,
+			'card_version'       => 1,
+			'subject_hmac'       => $nc_hmac,
+			'idempotency_key'    => str_repeat( 'f', 64 ),
+			'operation'          => 'shahkar',
+			'provider'           => 'api_ir',
+			'state'              => 'VERIFIED',
+			'safe_error_code'    => null,
+			'http_status'        => 200,
+			'provider_reference' => 'sh_ref_501',
+			'latency_ms'         => 80,
+			'requested_at'       => '2026-11-15 10:00:00',
+			'completed_at'       => '2026-11-15 10:00:01',
+			'expires_at'         => '2027-11-15 10:00:00',
+		);
+
 		$secret    = str_repeat( 'k', 32 );
 		$issued_at = 1794744000;
 
@@ -1228,7 +1258,7 @@ final class AuditPrivacyAndRetentionTest extends TestCase {
 		$this->current_user_id = 11;
 
 		// 15a. Expired grant fails closed.
-		$expired_grant = VerificationAuthorityGrant::issue( $secret, 1, 11, 1, 1, null, 30, $issued_at );
+		$expired_grant = VerificationAuthorityGrant::issue( $secret, 1, 11, 1, 1, null, 30, $issued_at, 501 );
 		$boundary_1    = new ProfileAccessBoundary(
 			$profile_repo,
 			$authorizer,
@@ -1245,9 +1275,9 @@ final class AuditPrivacyAndRetentionTest extends TestCase {
 			self::assertSame( AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED, $e->get_safe_code() );
 		}
 
-		// 15b. Valid grant succeeds on boundary instance A, and logs identity.bound.
-		$valid_grant = VerificationAuthorityGrant::issue( $secret, 1, 11, 1, 1, '2027-11-15 10:00:00', 60, $issued_at );
-		$boundary_a  = new ProfileAccessBoundary(
+		// 15a-legacy. Evidence-free legacy grant fails closed even within TTL (P01-REV-001).
+		$evidence_free_grant = VerificationAuthorityGrant::issue( $secret, 1, 11, 1, 1, '2027-11-15 10:00:00', 60, $issued_at );
+		$boundary_a          = new ProfileAccessBoundary(
 			$profile_repo,
 			$authorizer,
 			$secret,
@@ -1255,6 +1285,15 @@ final class AuditPrivacyAndRetentionTest extends TestCase {
 			$audit_svc,
 			static fn(): int => $issued_at + 10
 		);
+		try {
+			$boundary_a->bind_verified_identity( 11, 11, 1, 1, $evidence_free_grant, true, 1 );
+			self::fail( 'Evidence-free legacy VerificationAuthorityGrant must fail closed.' );
+		} catch ( AuthorizationException $e ) {
+			self::assertSame( AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED, $e->get_safe_code() );
+		}
+
+		// 15b. Valid evidence-backed grant succeeds on boundary instance A, and logs identity.bound.
+		$valid_grant = VerificationAuthorityGrant::issue( $secret, 1, 11, 1, 1, '2027-11-15 10:00:00', 60, $issued_at, 501 );
 
 		$bound_record = $boundary_a->bind_verified_identity( 11, 11, 1, 1, $valid_grant, true, 1 );
 		self::assertTrue( $bound_record->is_bound() );
@@ -1422,7 +1461,7 @@ final class AuditPrivacyAndRetentionTest extends TestCase {
 			}
 		}
 
-		$grant = VerificationAuthorityGrant::issue( $secret, 1, 11, 1, 1, '2027-11-15 10:00:00', 60, $issued_at );
+		$grant = VerificationAuthorityGrant::issue( $secret, 1, 11, 1, 1, '2027-11-15 10:00:00', 60, $issued_at, 501 );
 		try {
 			$boundary->bind_verified_identity( 11, 11, 1, 1, $grant, $active_consent, 1 );
 			self::fail( 'Binding with withdrawn consent must fail closed.' );
