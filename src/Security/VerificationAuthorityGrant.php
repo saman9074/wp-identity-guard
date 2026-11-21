@@ -11,6 +11,7 @@ namespace WPIG\Security;
 
 use JsonSerializable;
 use SensitiveParameter;
+use WPIG\Verification\VerificationEvidenceRecord;
 
 /**
  * Unforgeable internal proof that a trusted verification service (future P02 Shahkar workflow)
@@ -111,6 +112,13 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 	public readonly int $expires_at_unix;
 
 	/**
+	 * Optional persisted `wpig_verifications.id` evidence record ID that authorized this grant (`P01-REV-001`).
+	 *
+	 * @var int|null
+	 */
+	public readonly ?int $verification_evidence_id;
+
+	/**
 	 * Process token active when this grant was issued.
 	 *
 	 * @var string
@@ -132,18 +140,19 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 	private bool $consumed = false;
 
 	/**
-	 * Private constructor; instantiated only via `issue()`.
+	 * Private constructor; instantiated only via `issue()` or `issue_from_verified_evidence()`.
 	 *
-	 * @param string      $grant_id             Unique 128-bit hex grant identifier.
-	 * @param int         $blog_id              Site blog ID.
-	 * @param int         $wp_user_id           WordPress user ID.
-	 * @param int         $identity_version     Verified identity_version.
-	 * @param int         $mobile_version       Verified mobile_version.
-	 * @param string|null $expires_at_utc       Optional freshness expiry UTC timestamp.
-	 * @param int         $issued_at_unix       Grant issuance Unix timestamp.
-	 * @param int         $expires_at_unix      Grant TTL expiry Unix timestamp.
-	 * @param string      $issued_process_token Per-process execution token.
-	 * @param string      $seal                 HMAC-SHA-256 seal.
+	 * @param string      $grant_id                 Unique 128-bit hex grant identifier.
+	 * @param int         $blog_id                  Site blog ID.
+	 * @param int         $wp_user_id               WordPress user ID.
+	 * @param int         $identity_version         Verified identity_version.
+	 * @param int         $mobile_version           Verified mobile_version.
+	 * @param string|null $expires_at_utc           Optional freshness expiry UTC timestamp.
+	 * @param int         $issued_at_unix           Grant issuance Unix timestamp.
+	 * @param int         $expires_at_unix          Grant TTL expiry Unix timestamp.
+	 * @param string      $issued_process_token     Per-process execution token.
+	 * @param string      $seal                     HMAC-SHA-256 seal.
+	 * @param int|null    $verification_evidence_id Optional persisted `wpig_verifications.id`.
 	 */
 	private function __construct(
 		string $grant_id,
@@ -155,31 +164,96 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 		int $issued_at_unix,
 		int $expires_at_unix,
 		string $issued_process_token,
-		#[SensitiveParameter] string $seal
+		#[SensitiveParameter] string $seal,
+		?int $verification_evidence_id = null
 	) {
-		$this->grant_id             = $grant_id;
-		$this->blog_id              = $blog_id;
-		$this->wp_user_id           = $wp_user_id;
-		$this->identity_version     = $identity_version;
-		$this->mobile_version       = $mobile_version;
-		$this->expires_at_utc       = $expires_at_utc;
-		$this->issued_at_unix       = $issued_at_unix;
-		$this->expires_at_unix      = $expires_at_unix;
-		$this->issued_process_token = $issued_process_token;
-		$this->seal                 = $seal;
+		$this->grant_id                 = $grant_id;
+		$this->blog_id                  = $blog_id;
+		$this->wp_user_id               = $wp_user_id;
+		$this->identity_version         = $identity_version;
+		$this->mobile_version           = $mobile_version;
+		$this->expires_at_utc           = $expires_at_utc;
+		$this->issued_at_unix           = $issued_at_unix;
+		$this->expires_at_unix          = $expires_at_unix;
+		$this->issued_process_token     = $issued_process_token;
+		$this->seal                     = $seal;
+		$this->verification_evidence_id = $verification_evidence_id;
+	}
+
+	/**
+	 * Issue a scoped, same-process authority grant directly from a persisted, fresh,
+	 * authoritative Shahkar `VerificationEvidenceRecord` (`P01-REV-001` & Section 6).
+	 *
+	 * Fails closed if the evidence record is not `VERIFIED`, not a `shahkar` operation,
+	 * expired at `$now_utc`, or does not match `$expected_blog_id`, `$expected_wp_user_id`,
+	 * `$expected_identity_version`, `$expected_mobile_version`, and `$expected_national_code_hmac`.
+	 *
+	 * @param string                     $authority_secret            32-byte internal authority secret.
+	 * @param VerificationEvidenceRecord $evidence                    Persisted `wpig_verifications` Shahkar evidence record.
+	 * @param int                        $expected_blog_id            Active site blog ID (`>= 1`).
+	 * @param int                        $expected_wp_user_id         Target WordPress user ID (`>= 1`).
+	 * @param int                        $expected_identity_version   Current profile `identity_version` (`>= 1`).
+	 * @param int                        $expected_mobile_version     Current profile `mobile_version` (`>= 1`).
+	 * @param string                     $expected_national_code_hmac Current profile `national_code_hmac` (`64` hex chars).
+	 * @param string                     $now_utc                     Current UTC timestamp (`Y-m-d H:i:s`).
+	 * @param int                        $ttl_seconds                 Grant validity window in seconds (`1..300`, default `60`).
+	 * @param int|null                   $now_unix                    Optional current Unix timestamp override.
+	 * @return self
+	 * @throws AuthorizationException If the evidence record is missing, non-VERIFIED, stale, expired, or mismatched.
+	 */
+	public static function issue_from_verified_evidence(
+		#[SensitiveParameter] string $authority_secret,
+		VerificationEvidenceRecord $evidence,
+		int $expected_blog_id,
+		int $expected_wp_user_id,
+		int $expected_identity_version,
+		int $expected_mobile_version,
+		string $expected_national_code_hmac,
+		string $now_utc,
+		int $ttl_seconds = self::DEFAULT_TTL_SECONDS,
+		?int $now_unix = null
+	): self {
+		if (
+			! $evidence->is_valid_authoritative_shahkar_evidence_for(
+				$expected_blog_id,
+				$expected_wp_user_id,
+				$expected_identity_version,
+				$expected_mobile_version,
+				$expected_national_code_hmac,
+				$now_utc
+			)
+		) {
+			AuthorizationException::raise(
+				AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED,
+				'Cannot issue verification authority grant: persisted Shahkar evidence is not VERIFIED, fresh, or matched to the target profile.'
+			);
+		}
+
+		return self::issue(
+			$authority_secret,
+			$expected_blog_id,
+			$expected_wp_user_id,
+			$expected_identity_version,
+			$expected_mobile_version,
+			$evidence->expires_at,
+			$ttl_seconds,
+			$now_unix,
+			$evidence->id
+		);
 	}
 
 	/**
 	 * Issue a scoped, same-process authority grant sealed with the trusted verification service secret.
 	 *
-	 * @param string      $authority_secret 32-byte internal authority secret held by the trusted verification service.
-	 * @param int         $blog_id          Site blog ID (`>= 1`).
-	 * @param int         $wp_user_id       Target WordPress user ID (`>= 1`).
-	 * @param int         $identity_version Verified `identity_version` (`>= 1`).
-	 * @param int         $mobile_version   Verified `mobile_version` (`>= 1`).
-	 * @param string|null $expires_at_utc   Optional UTC freshness expiration timestamp.
-	 * @param int         $ttl_seconds      Grant validity window in seconds (`1..300`, default `60`).
-	 * @param int|null    $now_unix         Optional current Unix timestamp override for deterministic tests.
+	 * @param string      $authority_secret         32-byte internal authority secret held by the trusted verification service.
+	 * @param int         $blog_id                  Site blog ID (`>= 1`).
+	 * @param int         $wp_user_id               Target WordPress user ID (`>= 1`).
+	 * @param int         $identity_version         Verified `identity_version` (`>= 1`).
+	 * @param int         $mobile_version           Verified `mobile_version` (`>= 1`).
+	 * @param string|null $expires_at_utc           Optional UTC freshness expiration timestamp.
+	 * @param int         $ttl_seconds              Grant validity window in seconds (`1..300`, default `60`).
+	 * @param int|null    $now_unix                 Optional current Unix timestamp override for deterministic tests.
+	 * @param int|null    $verification_evidence_id Optional persisted `wpig_verifications.id` (`>= 1`).
 	 * @return self
 	 * @throws AuthorizationException If parameters or secret are invalid.
 	 */
@@ -191,7 +265,8 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 		int $mobile_version,
 		?string $expires_at_utc = null,
 		int $ttl_seconds = self::DEFAULT_TTL_SECONDS,
-		?int $now_unix = null
+		?int $now_unix = null,
+		?int $verification_evidence_id = null
 	): self {
 		if (
 			strlen( $authority_secret ) < 32
@@ -201,6 +276,7 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 			|| $mobile_version < 1
 			|| $ttl_seconds < 1
 			|| $ttl_seconds > self::MAX_TTL_SECONDS
+			|| ( null !== $verification_evidence_id && $verification_evidence_id < 1 )
 		) {
 			AuthorizationException::raise(
 				AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED,
@@ -223,7 +299,8 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 			$mobile_version,
 			$expires_at_utc,
 			$issued_at_unix,
-			$expires_at_unix
+			$expires_at_unix,
+			$verification_evidence_id
 		);
 
 		return new self(
@@ -236,7 +313,8 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 			$issued_at_unix,
 			$expires_at_unix,
 			$process_token,
-			$seal
+			$seal,
+			$verification_evidence_id
 		);
 	}
 
@@ -321,7 +399,8 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 			$expected_mobile_version,
 			$this->expires_at_utc,
 			$this->issued_at_unix,
-			$this->expires_at_unix
+			$this->expires_at_unix,
+			$this->verification_evidence_id
 		);
 
 		if ( ! hash_equals( $expected_seal, $this->seal ) ) {
@@ -373,19 +452,20 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 	/**
 	 * Redact debug output.
 	 *
-	 * @return array<string,int|bool|string>
+	 * @return array<string,int|bool|string|null>
 	 */
 	public function __debugInfo(): array {
 		return array(
-			'grant_id'         => $this->grant_id,
-			'blog_id'          => $this->blog_id,
-			'wp_user_id'       => $this->wp_user_id,
-			'identity_version' => $this->identity_version,
-			'mobile_version'   => $this->mobile_version,
-			'issued_at_unix'   => $this->issued_at_unix,
-			'expires_at_unix'  => $this->expires_at_unix,
-			'consumed'         => $this->consumed,
-			'seal'             => SensitiveValue::REDACTED,
+			'grant_id'                 => $this->grant_id,
+			'blog_id'                  => $this->blog_id,
+			'wp_user_id'               => $this->wp_user_id,
+			'identity_version'         => $this->identity_version,
+			'mobile_version'           => $this->mobile_version,
+			'verification_evidence_id' => $this->verification_evidence_id,
+			'issued_at_unix'           => $this->issued_at_unix,
+			'expires_at_unix'          => $this->expires_at_unix,
+			'consumed'                 => $this->consumed,
+			'seal'                     => SensitiveValue::REDACTED,
 		);
 	}
 
@@ -441,16 +521,17 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 	/**
 	 * Compute HMAC-SHA-256 seal over the process token, grant parameters, and lifetime window.
 	 *
-	 * @param string      $authority_secret Authority secret.
-	 * @param string      $process_token    Per-process execution token.
-	 * @param string      $grant_id         Unique 128-bit hex grant identifier.
-	 * @param int         $blog_id          Blog ID.
-	 * @param int         $wp_user_id       User ID.
-	 * @param int         $identity_version Identity version.
-	 * @param int         $mobile_version   Mobile version.
-	 * @param string|null $expires_at_utc   Optional freshness expiry timestamp.
-	 * @param int         $issued_at_unix   Grant issuance Unix timestamp.
-	 * @param int         $expires_at_unix  Grant TTL expiry Unix timestamp.
+	 * @param string      $authority_secret         Authority secret.
+	 * @param string      $process_token            Per-process execution token.
+	 * @param string      $grant_id                 Unique 128-bit hex grant identifier.
+	 * @param int         $blog_id                  Blog ID.
+	 * @param int         $wp_user_id               User ID.
+	 * @param int         $identity_version         Identity version.
+	 * @param int         $mobile_version           Mobile version.
+	 * @param string|null $expires_at_utc           Optional freshness expiry timestamp.
+	 * @param int         $issued_at_unix           Grant issuance Unix timestamp.
+	 * @param int         $expires_at_unix          Grant TTL expiry Unix timestamp.
+	 * @param int|null    $verification_evidence_id Optional persisted `wpig_verifications.id`.
 	 */
 	private static function compute_seal(
 		#[SensitiveParameter] string $authority_secret,
@@ -462,10 +543,11 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 		int $mobile_version,
 		?string $expires_at_utc,
 		int $issued_at_unix,
-		int $expires_at_unix
+		int $expires_at_unix,
+		?int $verification_evidence_id = null
 	): string {
 		$payload = sprintf(
-			'wpig:v1:binding_grant|%s|%s|%d|%d|%d|%d|%s|%d|%d',
+			'wpig:v1:binding_grant|%s|%s|%d|%d|%d|%d|%s|%d|%d|%d',
 			$process_token,
 			$grant_id,
 			$blog_id,
@@ -474,7 +556,8 @@ final class VerificationAuthorityGrant implements JsonSerializable {
 			$mobile_version,
 			$expires_at_utc ?? 'none',
 			$issued_at_unix,
-			$expires_at_unix
+			$expires_at_unix,
+			$verification_evidence_id ?? 0
 		);
 
 		return hash_hmac( 'sha256', $payload, $authority_secret, false );

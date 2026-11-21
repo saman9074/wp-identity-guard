@@ -19,6 +19,8 @@ use WPIG\Security\CryptoException;
 use WPIG\Security\SensitiveValue;
 use WPIG\Security\ValidationException;
 use WPIG\Security\VerificationAuthorityGrant;
+use WPIG\Verification\VerificationEvidenceRecord;
+use WPIG\Verification\VerificationEvidenceRepository;
 
 // phpcs:disable Squiz.Commenting.FunctionCommentThrowTag.WrongNumber -- Boundary methods document both rethrown AuthorizationException and propagated repository/crypto exceptions.
 
@@ -109,15 +111,23 @@ final class ProfileAccessBoundary {
 	private ConsentRepository $consent_repository;
 
 	/**
+	 * Optional verification evidence repository verifying persisted `wpig_verifications` Shahkar records (`P01-REV-001`).
+	 *
+	 * @var VerificationEvidenceRepository|null
+	 */
+	private ?VerificationEvidenceRepository $evidence_repository;
+
+	/**
 	 * Constructor.
 	 *
-	 * @param ProfileRepository      $repository         Internal profile repository.
-	 * @param AuthorizationService   $authorizer         Authorization policy service.
-	 * @param string|null            $authority_secret   Optional 32+ byte secret shared only with the trusted verification service.
-	 * @param callable|null          $blog_id_resolver   Optional blog ID resolver (`fn(): int`).
-	 * @param AuditService|null      $audit_service      Optional security audit service.
-	 * @param callable|null          $clock              Optional Unix timestamp clock (`fn(): int`).
-	 * @param ConsentRepository|null $consent_repository Optional consent repository override.
+	 * @param ProfileRepository                   $repository          Internal profile repository.
+	 * @param AuthorizationService                $authorizer          Authorization policy service.
+	 * @param string|null                         $authority_secret    Optional 32+ byte secret shared only with the trusted verification service.
+	 * @param callable|null                       $blog_id_resolver    Optional blog ID resolver (`fn(): int`).
+	 * @param AuditService|null                   $audit_service       Optional security audit service.
+	 * @param callable|null                       $clock               Optional Unix timestamp clock (`fn(): int`).
+	 * @param ConsentRepository|null              $consent_repository  Optional consent repository override.
+	 * @param VerificationEvidenceRepository|null $evidence_repository Optional verification evidence repository (`P01-REV-001`).
 	 * @phpstan-param (callable():int)|null $blog_id_resolver
 	 * @phpstan-param (callable():int)|null $clock
 	 */
@@ -128,31 +138,33 @@ final class ProfileAccessBoundary {
 		?callable $blog_id_resolver = null,
 		?AuditService $audit_service = null,
 		?callable $clock = null,
-		?ConsentRepository $consent_repository = null
+		?ConsentRepository $consent_repository = null,
+		?VerificationEvidenceRepository $evidence_repository = null
 	) {
-		$this->repository         = $repository;
-		$this->authorizer         = $authorizer;
-		$this->authority_secret   = null !== $authority_secret && strlen( $authority_secret ) >= 32
+		$this->repository          = $repository;
+		$this->authorizer          = $authorizer;
+		$this->authority_secret    = null !== $authority_secret && strlen( $authority_secret ) >= 32
 			? $authority_secret
 			: random_bytes( 32 );
-		$this->blog_id_resolver   = $blog_id_resolver ?? static function (): int {
+		$this->blog_id_resolver    = $blog_id_resolver ?? static function (): int {
 			if ( function_exists( 'get_current_blog_id' ) ) {
 				return max( 1, (int) get_current_blog_id() );
 			}
 			return 1;
 		};
-		$this->audit_service      = $audit_service;
-		$this->clock              = $clock ?? static function (): int {
+		$this->audit_service       = $audit_service;
+		$this->clock               = $clock ?? static function (): int {
 			return time();
 		};
-		$clock_fn                 = $this->clock;
-		$utc_clock                = static fn(): string => gmdate( 'Y-m-d H:i:s', (int) ( $clock_fn )() );
-		$this->consent_repository = $consent_repository ?? new ConsentRepository(
+		$clock_fn                  = $this->clock;
+		$utc_clock                 = static fn(): string => gmdate( 'Y-m-d H:i:s', (int) ( $clock_fn )() );
+		$this->consent_repository  = $consent_repository ?? new ConsentRepository(
 			$this->repository->get_wpdb(),
 			$this->audit_service,
 			$utc_clock,
 			$this->blog_id_resolver
 		);
+		$this->evidence_repository = $evidence_repository;
 	}
 
 	/**
@@ -446,6 +458,20 @@ final class ProfileAccessBoundary {
 				);
 			}
 
+			// Finding P01-REV-001 enforcement: Whenever an evidence repository is configured on this boundary
+			// OR the authority grant carries a verification_evidence_id, verify that a persisted, fresh,
+			// VERIFIED Shahkar record exists in wpig_verifications matching the user, blog, versions, and national_code_hmac.
+			if ( null !== $this->evidence_repository || null !== $authority_grant->verification_evidence_id ) {
+				$this->assert_persisted_shahkar_evidence_for_binding(
+					$active_blog_id,
+					$target_user_id,
+					$expected_identity_version,
+					$expected_mobile_version,
+					$authority_grant->verification_evidence_id,
+					$now_utc
+				);
+			}
+
 			$authority_grant->verify_and_consume(
 				$this->authority_secret,
 				$active_blog_id,
@@ -493,6 +519,154 @@ final class ProfileAccessBoundary {
 		}
 
 		return $record;
+	}
+
+	/**
+	 * Bind a verified identity strictly requiring a persisted `VerificationEvidenceRecord` in `wpig_verifications`
+	 * and a `VerificationAuthorityGrant` sealed with that evidence record's ID (`P01-REV-001` & Section 6).
+	 *
+	 * Enforces all 9 Trusted Identity Binding preconditions:
+	 * 1. Authenticated WordPress user matching `AuthenticationContext`.
+	 * 2. Correct active Multisite `blog_id`.
+	 * 3. Valid `identity_version` and `mobile_version` matching the profile.
+	 * 4. Valid active, unrevoked, unexpired `ConsentRecord` in `wpig_consents`.
+	 * 5. Required mobile OTP possession proof (`mobile_verified_at !== null` for `mobile_version`).
+	 * 6. Persisted, successful Shahkar verification evidence (`operation = 'shahkar'`, `state = 'VERIFIED'`)
+	 *    in `wpig_verifications` matching `national_code_hmac`.
+	 * 7. Evidence freshness (`is_fresh($now_utc)`).
+	 * 8. Absence of an existing conflicting national-code binding (`D14`).
+	 * 9. Valid single-use, same-process `VerificationAuthorityGrant` bound to `$authority_grant->verification_evidence_id`.
+	 *
+	 * @param int                             $actor_user_id             Acting WordPress user ID.
+	 * @param int                             $target_user_id            Target WordPress user ID.
+	 * @param int                             $expected_identity_version Captured `identity_version`.
+	 * @param int                             $expected_mobile_version   Captured `mobile_version`.
+	 * @param VerificationAuthorityGrant|null $authority_grant           Grant issued via `VerificationAuthorityGrant::issue_from_verified_evidence()`.
+	 * @param ConsentRecord|bool              $has_active_consent        Trusted `ConsentRecord` or flag verified against `ConsentRepository`.
+	 * @param int|null                        $blog_id                   Optional expected site blog ID.
+	 * @return ProfileRecord
+	 * @throws AuthorizationException If evidence repository, persisted Shahkar evidence, grant, actor, or consent is invalid.
+	 * @throws CryptoException        If stored HMAC/ciphertext integrity check fails.
+	 * @throws StorageException       On version conflict, missing prerequisites, or duplicate identity conflict (`D14`).
+	 */
+	public function bind_verified_identity_with_evidence(
+		int $actor_user_id,
+		int $target_user_id,
+		int $expected_identity_version,
+		int $expected_mobile_version,
+		?VerificationAuthorityGrant $authority_grant = null,
+		ConsentRecord|bool $has_active_consent = false,
+		?int $blog_id = null
+	): ProfileRecord {
+		if ( null === $authority_grant || null === $authority_grant->verification_evidence_id ) {
+			$this->record_denied_audit(
+				$actor_user_id,
+				$target_user_id,
+				'bind_verified_identity',
+				AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED
+			);
+			AuthorizationException::raise(
+				AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED,
+				'Authoritative identity binding requires an authority grant sealed with a persisted wpig_verifications evidence ID (P01-REV-001).'
+			);
+		}
+
+		return $this->bind_verified_identity(
+			$actor_user_id,
+			$target_user_id,
+			$expected_identity_version,
+			$expected_mobile_version,
+			$authority_grant,
+			$has_active_consent,
+			$blog_id
+		);
+	}
+
+	/**
+	 * Verify that a persisted, fresh, `VERIFIED` Shahkar evidence record exists in `wpig_verifications`
+	 * matching the target profile's `(blog_id, wp_user_id, identity_version, mobile_version, national_code_hmac)`
+	 * and that the profile already holds verified mobile OTP possession (`P01-REV-001` & Section 6).
+	 *
+	 * @param int      $active_blog_id            Active site blog ID.
+	 * @param int      $target_user_id            Target WordPress user ID.
+	 * @param int      $expected_identity_version Expected `identity_version`.
+	 * @param int      $expected_mobile_version   Expected `mobile_version`.
+	 * @param int|null $verification_evidence_id  Optional explicit `wpig_verifications.id` sealed in the grant.
+	 * @param string   $now_utc                   Current UTC timestamp (`Y-m-d H:i:s`).
+	 * @throws AuthorizationException If persisted Shahkar evidence or OTP prerequisite is missing, stale, expired, or mismatched.
+	 */
+	private function assert_persisted_shahkar_evidence_for_binding(
+		int $active_blog_id,
+		int $target_user_id,
+		int $expected_identity_version,
+		int $expected_mobile_version,
+		?int $verification_evidence_id,
+		string $now_utc
+	): void {
+		$clock_fn      = $this->clock;
+		$utc_clock     = static fn(): string => gmdate( 'Y-m-d H:i:s', (int) ( $clock_fn )() );
+		$evidence_repo = $this->evidence_repository ?? new VerificationEvidenceRepository(
+			$this->repository->get_wpdb(),
+			$utc_clock,
+			$this->blog_id_resolver
+		);
+
+		$profile = $this->repository->find_by_user_id( $target_user_id );
+		if ( null === $profile ) {
+			AuthorizationException::raise(
+				AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED,
+				'Cannot verify Shahkar evidence: target profile does not exist.'
+			);
+		}
+
+		if (
+			$profile->identity_version !== $expected_identity_version
+			|| $profile->mobile_version !== $expected_mobile_version
+		) {
+			AuthorizationException::raise(
+				AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED,
+				'Cannot authorize binding: profile version changed since verification evidence was recorded.'
+			);
+		}
+
+		if (
+			null === $profile->mobile_verified_at
+			|| '' === $profile->mobile_verified_at
+			|| null === $profile->national_code_hmac
+			|| '' === $profile->national_code_hmac
+		) {
+			AuthorizationException::raise(
+				AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED,
+				'Cannot authorize binding without verified mobile OTP possession and stored national code HMAC.'
+			);
+		}
+
+		$evidence = null !== $verification_evidence_id
+			? $evidence_repo->find_by_id( $verification_evidence_id )
+			: $evidence_repo->find_latest_fresh_shahkar_evidence(
+				$target_user_id,
+				$expected_identity_version,
+				$expected_mobile_version,
+				$profile->national_code_hmac,
+				$now_utc
+			);
+
+		if (
+			! $evidence instanceof VerificationEvidenceRecord
+			|| ! $evidence->is_valid_authoritative_shahkar_evidence_for(
+				$active_blog_id,
+				$target_user_id,
+				$expected_identity_version,
+				$expected_mobile_version,
+				$profile->national_code_hmac,
+				$now_utc
+			)
+		) {
+			AuthorizationException::raise(
+				AuthorizationException::CODE_BINDING_AUTHORITY_REQUIRED,
+				'Authoritative identity binding requires a persisted, fresh, VERIFIED Shahkar record in wpig_verifications matching the profile versions and national_code_hmac (P01-REV-001).'
+			);
+		}
 	}
 
 	/**
