@@ -20,6 +20,7 @@ use WPIG\Security\CryptoException;
 use WPIG\Security\IdentityFingerprinter;
 use WPIG\Security\SensitiveValue;
 use WPIG\Security\ValidationException;
+use WPIG\Storage\DatabaseTransactionManager;
 use WPIG\Storage\ProfileAccessBoundary;
 use WPIG\Storage\ProfileRecord;
 use WPIG\Storage\StorageException;
@@ -771,6 +772,13 @@ final class OtpChallengeService {
 			}
 
 			// Execute OTP challenge verification + profile mobile_verified_at update atomically inside one transaction.
+			// P02-B Security Regression (Section 11): Verify that OtpChallengeRepository and ProfileAccessBoundary
+			// share the exact same wpdb connection so DatabaseTransactionManager owns a single atomic transaction.
+			DatabaseTransactionManager::assert_same_connection(
+				$this->challenge_repository->get_wpdb(),
+				$this->profile_boundary->get_wpdb()
+			);
+
 			$tx_result = $this->challenge_repository->run_in_transaction(
 				function () use (
 					$actor_user_id,

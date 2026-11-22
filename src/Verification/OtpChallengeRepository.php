@@ -16,6 +16,7 @@ use WPIG\Security\CryptoException;
 use WPIG\Security\IdentityFingerprinter;
 use WPIG\Security\SensitiveValue;
 use WPIG\Security\ValidationException;
+use WPIG\Storage\DatabaseTransactionManager;
 use WPIG\Storage\SchemaDefinition;
 use WPIG\Storage\StorageException;
 
@@ -100,13 +101,6 @@ final class OtpChallengeRepository {
 	private $blog_id_resolver;
 
 	/**
-	 * Nesting depth of active database transactions on this repository instance.
-	 *
-	 * @var int
-	 */
-	private int $transaction_depth = 0;
-
-	/**
 	 * Constructor.
 	 *
 	 * @param wpdb                  $wpdb             WordPress database connection.
@@ -134,6 +128,15 @@ final class OtpChallengeRepository {
 			}
 			return 1;
 		};
+	}
+
+	/**
+	 * Return the underlying WordPress database connection (`wpdb`) for transaction ownership assertions.
+	 *
+	 * @internal Reserved for OtpChallengeService cross-repository transaction coordination.
+	 */
+	public function get_wpdb(): wpdb {
+		return $this->wpdb;
 	}
 
 	/**
@@ -432,6 +435,22 @@ final class OtpChallengeRepository {
 						);
 					}
 
+					// P02-B Security Regression (Section 11): Verify that the temporary insert sentinel
+					// never remains on a committed challenge row and that code_hmac is a valid 64-char hex HMAC.
+					$reloaded_hmac = isset( $row['code_hmac'] ) && is_string( $row['code_hmac'] )
+						? $row['code_hmac']
+						: '';
+					if (
+						self::PENDING_HMAC_SENTINEL === $reloaded_hmac
+						|| ! hash_equals( $code_hmac, $reloaded_hmac )
+						|| 1 !== preg_match( self::HEX_64_PATTERN, $reloaded_hmac )
+					) {
+						StorageException::raise(
+							StorageException::CODE_DATABASE_ERROR,
+							'OTP challenge code_hmac integrity verification failed before transaction commit.'
+						);
+					}
+
 					return array(
 						'rate_limited'   => false,
 						'challenge'      => $this->map_row_to_record( $row ),
@@ -724,6 +743,35 @@ final class OtpChallengeRepository {
 				$row_hmac_key_id  = isset( $row['hmac_key_id'] ) && is_string( $row['hmac_key_id'] )
 					? $row['hmac_key_id']
 					: '';
+
+				// P02-B Security Regression (Section 11): If a corrupted row still carries the temporary
+				// insert sentinel or a non-hex digest, immediately transition it to SUPERSEDED and fail closed.
+				if (
+					self::PENDING_HMAC_SENTINEL === $stored_code_hmac
+					|| 1 !== preg_match( self::HEX_64_PATTERN, $stored_code_hmac )
+				) {
+					OtpChallengePolicy::assert_can_transition(
+						OtpChallengePolicy::STATE_PENDING,
+						OtpChallengePolicy::STATE_SUPERSEDED
+					);
+					// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+					$wpdb->query(
+						$wpdb->prepare(
+							// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+							"UPDATE `{$table}` SET state = %s WHERE id = %d AND state = %s",
+							OtpChallengePolicy::STATE_SUPERSEDED,
+							$challenge_id,
+							OtpChallengePolicy::STATE_PENDING
+						)
+					);
+					$row['state'] = OtpChallengePolicy::STATE_SUPERSEDED;
+
+					return array(
+						'outcome'          => 'ALREADY_TERMINAL',
+						'failure_category' => VerificationFailureCategory::OTP_EXPIRED,
+						'challenge'        => $this->map_row_to_record( $row ),
+					);
+				}
 
 				// Fail closed if the challenge's HMAC key is missing or invalid in KeyProviderInterface.
 				$this->key_provider->get_hmac_key( $row_hmac_key_id )->wipe();
@@ -1060,46 +1108,7 @@ final class OtpChallengeRepository {
 	 * @throws \Throwable Re-throws any exception after rolling back.
 	 */
 	public function run_in_transaction( callable $callback ): mixed {
-		$is_outermost = 0 === $this->transaction_depth;
-		if ( $is_outermost ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$started = $this->wpdb->query( 'START TRANSACTION' );
-			if ( false === $started ) {
-				StorageException::raise(
-					StorageException::CODE_DATABASE_ERROR,
-					'Unable to start database transaction for wpig_otp_challenges.'
-				);
-			}
-		}
-
-		++$this->transaction_depth;
-
-		try {
-			$result = $callback();
-			--$this->transaction_depth;
-
-			if ( $is_outermost ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$committed = $this->wpdb->query( 'COMMIT' );
-				if ( false === $committed ) {
-					StorageException::raise(
-						StorageException::CODE_DATABASE_ERROR,
-						'Unable to commit database transaction for wpig_otp_challenges.'
-					);
-				}
-			}
-
-			return $result;
-		} catch ( \Throwable $e ) {
-			--$this->transaction_depth;
-
-			if ( $is_outermost ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$this->wpdb->query( 'ROLLBACK' );
-			}
-
-			throw $e;
-		}
+		return DatabaseTransactionManager::run( $this->wpdb, $callback );
 	}
 
 	/**

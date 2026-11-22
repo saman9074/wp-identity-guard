@@ -12,6 +12,7 @@ namespace WPIG\Verification;
 use wpdb;
 use WPIG\Audit\AuditService;
 use WPIG\Security\ValidationException;
+use WPIG\Storage\DatabaseTransactionManager;
 use WPIG\Storage\SchemaDefinition;
 use WPIG\Storage\StorageException;
 
@@ -55,13 +56,6 @@ final class VerificationEvidenceRepository {
 	 * @phpstan-var callable():int
 	 */
 	private $blog_id_resolver;
-
-	/**
-	 * Transaction nesting depth counter.
-	 *
-	 * @var int
-	 */
-	private int $transaction_depth = 0;
 
 	/**
 	 * Constructor.
@@ -682,46 +676,7 @@ final class VerificationEvidenceRepository {
 	 * @throws \Throwable Re-throws after rolling back.
 	 */
 	public function run_in_transaction( callable $callback ): mixed {
-		$is_outermost = 0 === $this->transaction_depth;
-		if ( $is_outermost ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$started = $this->wpdb->query( 'START TRANSACTION' );
-			if ( false === $started ) {
-				StorageException::raise(
-					StorageException::CODE_DATABASE_ERROR,
-					'Unable to start database transaction on wpig_verifications.'
-				);
-			}
-		}
-
-		++$this->transaction_depth;
-
-		try {
-			$result = $callback();
-			--$this->transaction_depth;
-
-			if ( $is_outermost ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$committed = $this->wpdb->query( 'COMMIT' );
-				if ( false === $committed ) {
-					StorageException::raise(
-						StorageException::CODE_DATABASE_ERROR,
-						'Unable to commit database transaction on wpig_verifications.'
-					);
-				}
-			}
-
-			return $result;
-		} catch ( \Throwable $e ) {
-			--$this->transaction_depth;
-
-			if ( $is_outermost ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$this->wpdb->query( 'ROLLBACK' );
-			}
-
-			throw $e;
-		}
+		return DatabaseTransactionManager::run( $this->wpdb, $callback );
 	}
 
 	/**

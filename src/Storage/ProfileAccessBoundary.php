@@ -173,6 +173,15 @@ final class ProfileAccessBoundary {
 	}
 
 	/**
+	 * Return the underlying WordPress database connection (`wpdb`) from the guarded profile repository.
+	 *
+	 * @internal Reserved for transaction ownership assertions across repositories (`OtpChallengeService`).
+	 */
+	public function get_wpdb(): \wpdb {
+		return $this->repository->get_wpdb();
+	}
+
+	/**
 	 * Read a masked profile summary (`ProfileRecord`) for an authorized actor.
 	 *
 	 * Allowed for the profile owner (`$actor_user_id === $target_user_id`) or an

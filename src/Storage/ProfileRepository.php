@@ -101,13 +101,6 @@ final class ProfileRepository {
 	private $blog_id_resolver;
 
 	/**
-	 * Current transaction nesting depth on this repository instance.
-	 *
-	 * @var int
-	 */
-	private int $transaction_depth = 0;
-
-	/**
 	 * Constructor.
 	 *
 	 * @param wpdb                       $wpdb             WordPress database object.
@@ -1291,46 +1284,7 @@ final class ProfileRepository {
 	 * @throws \Throwable Re-throws any exception after rolling back the transaction.
 	 */
 	public function run_in_transaction( callable $callback ): mixed {
-		$is_outermost = 0 === $this->transaction_depth;
-		if ( $is_outermost ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Transaction control.
-			$started = $this->wpdb->query( 'START TRANSACTION' );
-			if ( false === $started ) {
-				StorageException::raise(
-					StorageException::CODE_DATABASE_ERROR,
-					'Unable to start database transaction.'
-				);
-			}
-		}
-
-		++$this->transaction_depth;
-
-		try {
-			$result = $callback();
-			--$this->transaction_depth;
-
-			if ( $is_outermost ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Transaction control.
-				$committed = $this->wpdb->query( 'COMMIT' );
-				if ( false === $committed ) {
-					StorageException::raise(
-						StorageException::CODE_DATABASE_ERROR,
-						'Unable to commit database transaction.'
-					);
-				}
-			}
-
-			return $result;
-		} catch ( \Throwable $e ) {
-			--$this->transaction_depth;
-
-			if ( $is_outermost ) {
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Transaction rollback on error.
-				$this->wpdb->query( 'ROLLBACK' );
-			}
-
-			throw $e;
-		}
+		return DatabaseTransactionManager::run( $this->wpdb, $callback );
 	}
 
 	/**
