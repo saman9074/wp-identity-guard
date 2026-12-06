@@ -229,7 +229,8 @@ final class SecureHttpClient {
 		}
 
 		// 2. Validate HTTPS URL, destination host/path allowlist, and DNS/IP SSRF rules.
-		if ( ! $this->is_allowed_and_safe_destination( $url ) ) {
+		$validated_ips = $this->resolve_and_validate_destination_ips( $url );
+		if ( array() === $validated_ips ) {
 			return new HttpResponse(
 				false,
 				null,
@@ -325,7 +326,7 @@ final class SecureHttpClient {
 
 				++$attempt;
 				$attempt_start = hrtime( true );
-				$raw_result    = ( $this->http_post_fn )( $url, $args );
+				$raw_result    = $this->dispatch_with_pinned_dns( $url, $args, $validated_ips );
 				$last_response = $this->parse_raw_wp_response( $raw_result, $this->elapsed_ms( $attempt_start ) );
 
 				if ( ! $this->should_retry_response( $last_response, $idempotent_retry_allowed ) ) {
@@ -355,14 +356,24 @@ final class SecureHttpClient {
 	 * @param string $url Candidate endpoint URL.
 	 */
 	public function is_allowed_and_safe_destination( string $url ): bool {
+		return array() !== $this->resolve_and_validate_destination_ips( $url );
+	}
+
+	/**
+	 * Validate an outbound URL and return its verified public routable IP addresses.
+	 *
+	 * @param string $url Candidate endpoint URL.
+	 * @return list<string> Validated public IP addresses, or an empty list if unsafe/disallowed.
+	 */
+	private function resolve_and_validate_destination_ips( string $url ): array {
 		$trimmed = trim( $url );
 		if ( '' === $trimmed || strlen( $trimmed ) > 256 ) {
-			return false;
+			return array();
 		}
 
 		$parts = parse_url( $trimmed ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
 		if ( ! is_array( $parts ) ) {
-			return false;
+			return array();
 		}
 
 		// Must be strict https with host and path, and zero user, pass, query, fragment, or non-443 port.
@@ -380,7 +391,7 @@ final class SecureHttpClient {
 			|| isset( $parts['fragment'] )
 			|| ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] )
 		) {
-			return false;
+			return array();
 		}
 
 		// Reject path traversal, double slashes, or encoded dots.
@@ -390,7 +401,7 @@ final class SecureHttpClient {
 			|| str_contains( $path, '%' )
 			|| str_contains( $path, '\\' )
 		) {
-			return false;
+			return array();
 		}
 
 		// Host and exact path must be in ALLOWED_DESTINATIONS.
@@ -398,22 +409,66 @@ final class SecureHttpClient {
 			! isset( self::ALLOWED_DESTINATIONS[ $host ] )
 			|| ! in_array( $path, self::ALLOWED_DESTINATIONS[ $host ], true )
 		) {
-			return false;
+			return array();
 		}
 
 		// Pre-flight DNS/IP SSRF check: every resolved IP for $host must be a public routable IP.
 		$resolved_ips = ( $this->dns_resolver_fn )( $host );
 		if ( array() === $resolved_ips ) {
-			return false;
+			return array();
 		}
 
+		$validated = array();
 		foreach ( $resolved_ips as $ip_literal ) {
 			if ( ! self::is_public_routable_ip( $ip_literal ) ) {
-				return false;
+				return array();
 			}
+			$validated[] = trim( $ip_literal );
 		}
 
-		return true;
+		return $validated;
+	}
+
+	/**
+	 * Dispatch the HTTP POST request while pinning validated public IPs via CURLOPT_RESOLVE
+	 * to prevent DNS rebinding between pre-flight DNS resolution and cURL connection.
+	 *
+	 * @param string               $url           Validated HTTPS endpoint URL.
+	 * @param array<string, mixed> $args          WordPress HTTP API request arguments.
+	 * @param string[]             $validated_ips Validated public IP addresses for the target host.
+	 * @return mixed Raw response from `wp_remote_post` or injected test callback.
+	 */
+	private function dispatch_with_pinned_dns( string $url, array $args, array $validated_ips ): mixed {
+		$host = strtolower( (string) parse_url( $url, PHP_URL_HOST ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
+
+		if (
+			'' === $host
+			|| array() === $validated_ips
+			|| ! function_exists( 'add_action' )
+			|| ! function_exists( 'remove_action' )
+			|| ! defined( 'CURLOPT_RESOLVE' )
+		) {
+			return ( $this->http_post_fn )( $url, $args );
+		}
+
+		$resolve_entries = array();
+		foreach ( $validated_ips as $ip ) {
+			$formatted_ip      = str_contains( $ip, ':' ) ? '[' . $ip . ']' : $ip;
+			$resolve_entries[] = $host . ':443:' . $formatted_ip;
+		}
+
+		$pin_dns_callback = static function ( mixed $handle ) use ( $resolve_entries ): void {
+			if ( ( is_resource( $handle ) || $handle instanceof \CurlHandle ) && function_exists( 'curl_setopt' ) ) {
+				curl_setopt( $handle, CURLOPT_RESOLVE, $resolve_entries ); // phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
+			}
+		};
+
+		add_action( 'http_api_curl', $pin_dns_callback, 10, 1 );
+		try {
+			return ( $this->http_post_fn )( $url, $args );
+		} finally {
+			remove_action( 'http_api_curl', $pin_dns_callback, 10 );
+		}
 	}
 
 	/**
