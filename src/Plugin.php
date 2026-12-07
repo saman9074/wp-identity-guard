@@ -112,6 +112,9 @@ final class Plugin {
 		);
 		$ui_controller->register_hooks();
 
+		$wc_integration = new \WPIG\Integrations\WooCommerce\WooCommerceAccountIntegration( $ui_controller );
+		$wc_integration->register_hooks();
+
 		if ( function_exists( 'add_action' ) ) {
 			add_action(
 				'rest_api_init',
