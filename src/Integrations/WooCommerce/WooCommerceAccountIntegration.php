@@ -57,6 +57,7 @@ final class WooCommerceAccountIntegration {
 
 		if ( function_exists( 'add_filter' ) ) {
 			add_filter( 'query_vars', array( $this, 'add_query_vars' ) );
+			add_filter( 'woocommerce_get_query_vars', array( $this, 'add_wc_query_vars' ) );
 			add_filter( 'woocommerce_account_menu_items', array( $this, 'add_menu_item' ) );
 		}
 	}
@@ -80,6 +81,17 @@ final class WooCommerceAccountIntegration {
 		if ( ! in_array( self::ENDPOINT_SLUG, $vars, true ) ) {
 			$vars[] = self::ENDPOINT_SLUG;
 		}
+		return $vars;
+	}
+
+	/**
+	 * Register `identity-verification` in WooCommerce query vars so My Account routes it cleanly.
+	 *
+	 * @param array<string, string> $vars Existing WooCommerce query vars.
+	 * @return array<string, string>
+	 */
+	public function add_wc_query_vars( array $vars ): array {
+		$vars[ self::ENDPOINT_SLUG ] = self::ENDPOINT_SLUG;
 		return $vars;
 	}
 

@@ -63,6 +63,7 @@ final class VerificationUiController {
 
 		if ( function_exists( 'add_action' ) ) {
 			add_action( 'init', array( $this, 'register_block' ) );
+			add_action( 'enqueue_block_editor_assets', array( $this, 'enqueue_block_editor_assets' ) );
 			add_action( 'wp_enqueue_scripts', array( $this, 'register_assets' ) );
 			add_action( 'admin_enqueue_scripts', array( $this, 'register_assets' ) );
 			add_action( 'show_user_profile', array( $this, 'render_profile_section' ) );
@@ -115,6 +116,27 @@ final class VerificationUiController {
 				)
 			);
 		}
+	}
+
+	/**
+	 * Enqueue block editor registration script for Gutenberg Block Inserter discovery.
+	 */
+	public function enqueue_block_editor_assets(): void {
+		if ( ! function_exists( 'wp_enqueue_script' ) ) {
+			return;
+		}
+
+		$base = '' !== $this->plugin_url
+			? $this->plugin_url
+			: ( function_exists( 'plugins_url' ) ? rtrim( (string) plugins_url( '', WPIG_PLUGIN_FILE ), '/' ) : '' );
+
+		wp_enqueue_script(
+			self::ASSET_HANDLE . '-block-editor',
+			$base . '/assets/js/wpig-block-editor.js',
+			array( 'wp-blocks', 'wp-element' ),
+			$this->version,
+			true
+		);
 	}
 
 	/**

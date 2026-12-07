@@ -71,3 +71,6 @@ logs/
 *~
 .DS_Store
 Thumbs.db
+
+/test-artifacts/
+/tests/E2E/node_modules/
