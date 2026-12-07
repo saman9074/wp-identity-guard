@@ -325,7 +325,7 @@ final class DiagnosticsService {
 			&& $sodium_loaded
 			&& ReadinessStatus::READY === $https_info['status'];
 
-		$plugin_version = defined( 'WPIG_VERSION' ) ? (string) WPIG_VERSION : '0.1.0-alpha.1';
+		$plugin_version = defined( 'WPIG_VERSION' ) ? (string) WPIG_VERSION : '0.2.0-alpha.1';
 
 		return array(
 			'status'          => $env_ready ? ReadinessStatus::READY : ReadinessStatus::BLOCKED,

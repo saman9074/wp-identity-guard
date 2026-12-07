@@ -2,8 +2,8 @@
 /**
  * Plugin Name:       WP Identity Guard
  * Plugin URI:        https://github.com/saman9074/wp-identity-guard
- * Description:       Privacy-conscious identity and bank-card ownership verification foundation for WordPress. Early development preview (v0.1.0-alpha.1): identity verification providers, OTP delivery, and bank card ownership verification are not yet implemented. Not a payment gateway.
- * Version:           0.1.0-alpha.1
+ * Description:       Privacy-conscious identity verification foundation and P02 backend (OTP, Shahkar adapters, evidence-backed binding) for WordPress. Developer preview (v0.2.0-alpha.1): customer-facing UI and live provider verification are not yet complete. Not a payment gateway.
+ * Version:           0.2.0-alpha.1
  * Author:            ArcaneTeam
  * Author URI:        https://github.com/saman9074
  * License:           GPL-2.0-or-later
@@ -27,7 +27,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'WPIG_VERSION', '0.1.0-alpha.1' );
+define( 'WPIG_VERSION', '0.2.0-alpha.1' );
 define( 'WPIG_PLUGIN_FILE', __FILE__ );
 define( 'WPIG_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 

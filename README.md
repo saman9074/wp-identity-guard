@@ -1,4 +1,4 @@
-# WP Identity Guard (Free) — `v0.1.0-alpha.1`
+# WP Identity Guard (Free) — `v0.2.0-alpha.1`
 
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![PHP: >= 8.3](https://img.shields.io/badge/PHP-%3E%3D%208.3-777bb4.svg)](https://www.php.net/)
@@ -86,14 +86,14 @@
 ## Installation Instructions (Alpha Preview)
 
 ### Option 1: Install from the Alpha Release ZIP
-1. Download `wp-identity-guard-v0.1.0-alpha.1.zip` from the release artifacts (or build it locally; see [Development Setup](#development-setup)).
+1. Download `wp-identity-guard-v0.2.0-alpha.1.zip` from the release artifacts (or build it locally; see [Development Setup](#development-setup)).
 2. In WordPress Admin, navigate to **Plugins → Add New Plugin → Upload Plugin**, select the ZIP file, and click **Install Now**.
 3. Activate **WP Identity Guard**.
 4. Navigate to **WP Admin → Identity Guard** to inspect the environment, database schema, and cryptographic key readiness diagnostics.
 
 ### Option 2: Install via WP-CLI
 ```bash
-wp plugin install wp-identity-guard-v0.1.0-alpha.1.zip --activate
+wp plugin install wp-identity-guard-v0.2.0-alpha.1.zip --activate
 ```
 
 ---

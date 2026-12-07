@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0-alpha.1] - 2026-12-07
+
+### Added (Phase P02 — Verification Backend, Developer Alpha Preview)
+- Provider-neutral verification domain contracts (`ShahkarProviderInterface`, `OtpDeliveryProviderInterface`), `VerificationEvidenceRepository`, and `VerificationAuthorityGrant::issue_from_verified_evidence()` (P02-A).
+- Secure OTP challenge engine (`OtpChallengeService`, `OtpChallengeRepository`, `OtpChallengePolicy`) with CSPRNG generation, HMAC-SHA256 storage, `FOR UPDATE` concurrency locking, cooldowns, and rate limiting (P02-B).
+- Hardened `SecureHttpClient` (HTTPS allowlist, SSRF/DNS validation, `CURLOPT_RESOLVE` IP pinning, `reject_unsafe_urls`, `64 KiB` limit, zeroed credentials), `ProviderCredentialResolver`, `ProviderRegistry`, `ApiIrShahkarAdapter`, `ApiIrSmsOtpAdapter`, `ZohalShahkarAdapter`, `DatabaseTransactionManager`, and `ClientIpResolver` (P02-C).
+- Internal `VerificationWorkflowService` and `VerificationWorkflowResult` orchestrating consent, OTP preconditions, MariaDB `GET_LOCK` advisory locking, Shahkar inquiry, evidence persistence, and atomic `ProfileAccessBoundary::bind_verified_identity_with_evidence()` (P02-D).
+- Adversarial security unit tests (`SecurityAuditAdversarialTest`), multi-connection MariaDB concurrency tests (`SecurityAuditConcurrencyIntegrationTest`), and `docs/p02/P02-E-security-audit.md` (P02-E).
+
+### Limitations
+- Customer-facing UI and public REST/AJAX endpoints are not yet implemented (planned for P03).
+- External provider adapters were tested with deterministic offline mocks; live API.ir and Zohal compatibility is not yet verified.
+- Not approved for production identity verification.
+
 ## [0.1.0-alpha.1] - 2026-11-20
 
 > **Early Development Preview (`P01 Foundation`):** Identity verification providers, SMS OTP delivery, and bank card ownership verification are **not yet implemented** in this alpha preview. Do not use this release for production identity verification.
