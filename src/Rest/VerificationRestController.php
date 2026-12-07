@@ -111,8 +111,10 @@ final class VerificationRestController {
 
 	/**
 	 * Register all `wpig/v1` REST routes.
+	 *
+	 * @param bool $override Whether to override existing routes with the same path.
 	 */
-	public function register_routes(): void {
+	public function register_routes( bool $override = false ): void {
 		if ( ! function_exists( 'register_rest_route' ) ) {
 			return;
 		}
@@ -124,7 +126,8 @@ final class VerificationRestController {
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => array( $this, 'handle_get_status' ),
 				'permission_callback' => array( $this, 'check_authenticated_permission' ),
-			)
+			),
+			$override
 		);
 
 		register_rest_route(
@@ -134,7 +137,8 @@ final class VerificationRestController {
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => array( $this, 'handle_get_capabilities' ),
 				'permission_callback' => array( $this, 'check_authenticated_permission' ),
-			)
+			),
+			$override
 		);
 
 		register_rest_route(
@@ -159,7 +163,8 @@ final class VerificationRestController {
 						),
 					),
 				),
-			)
+			),
+			$override
 		);
 
 		register_rest_route(
@@ -176,7 +181,8 @@ final class VerificationRestController {
 						'sanitize_callback' => 'sanitize_text_field',
 					),
 				),
-			)
+			),
+			$override
 		);
 
 		register_rest_route(
@@ -198,7 +204,8 @@ final class VerificationRestController {
 						'sanitize_callback' => 'sanitize_text_field',
 					),
 				),
-			)
+			),
+			$override
 		);
 
 		register_rest_route(
@@ -230,7 +237,8 @@ final class VerificationRestController {
 						'sanitize_callback' => 'sanitize_text_field',
 					),
 				),
-			)
+			),
+			$override
 		);
 	}
 
