@@ -604,8 +604,14 @@ final class AdminController {
 
 			<!-- 5. Providers -->
 			<section id="wpig-section-providers" class="wpig-section">
-				<h2><?php echo esc_html( $this->translate( 'Providers' ) ); ?></h2>
-				<p><?php echo esc_html( $this->translate( 'Provider integrations are displayed in read-only diagnostic mode. No live provider connections or API credentials are active in Phase P01-D2.' ) ); ?></p>
+				<h2><?php echo esc_html( $this->translate( 'Providers & Onboarding' ) ); ?></h2>
+				<p><?php echo esc_html( $this->translate( 'Configure identity verification providers below. Provider API tokens must be defined server-side in wp-config.php or environment variables and are never stored in WordPress options.' ) ); ?></p>
+				<div class="notice notice-info inline" role="note">
+					<p>
+						<strong><?php echo esc_html( $this->translate( 'Readiness Note:' ) ); ?></strong>
+						<?php echo esc_html( $this->translate( 'Live provider verification is not yet tested in this developer preview, and customer-facing verification forms are not yet available. Iranian provider credentials are not required to activate the plugin or manage general settings.' ) ); ?>
+					</p>
+				</div>
 				<table class="widefat striped">
 					<thead>
 						<tr>
@@ -626,6 +632,10 @@ final class AdminController {
 						<?php endforeach; ?>
 					</tbody>
 				</table>
+				<h3><?php echo esc_html( $this->translate( 'Credential Configuration (wp-config.php)' ) ); ?></h3>
+				<p><?php echo esc_html( $this->translate( 'Define your provider API tokens in wp-config.php (or as server environment variables). Zohal supports Shahkar matching only; SMS OTP is not supported by Zohal.' ) ); ?></p>
+				<pre><code>define( 'WPIG_API_IR_TOKEN', 'your-api-ir-bearer-token' ); // Shahkar, Shahkar Lite, and SMS OTP
+define( 'WPIG_ZOHAL_TOKEN', 'your-zohal-bearer-token' );   // Shahkar only (no SMS OTP)</code></pre>
 			</section>
 
 			<!-- 6. General Settings -->
