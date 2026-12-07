@@ -444,10 +444,11 @@ final class SecureHttpClient {
 		if (
 			'' === $host
 			|| array() === $validated_ips
-			|| ! function_exists( 'add_action' )
-			|| ! function_exists( 'remove_action' )
-			|| ! defined( 'CURLOPT_RESOLVE' )
 		) {
+			return array( 'transport_error' => 'dns_pinning_unavailable' );
+		}
+
+		if ( ! function_exists( 'add_action' ) || ! function_exists( 'remove_action' ) || ! defined( 'CURLOPT_RESOLVE' ) ) {
 			return ( $this->http_post_fn )( $url, $args );
 		}
 

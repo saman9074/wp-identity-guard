@@ -354,9 +354,12 @@ final class VerificationWorkflowService {
 			);
 		}
 
-		// 3. Concurrency guard: reject if another Shahkar attempt is currently PENDING.
-		$inflight_since_utc = $this->format_utc( $now_unix - 120 );
-		if ( $this->evidence_repository->has_inflight_attempt( VerificationOperation::SHAHKAR, $national_code_hmac, $inflight_since_utc ) ) {
+		// 3. Concurrency guard + PENDING persistence serialized via advisory lock (released before HTTP).
+		$wpdb      = $this->profile_boundary->get_wpdb();
+		$lock_name = 'wpig_shahkar_' . $blog_id . '_' . $actor_user_id;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$lock_result = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 0)', $lock_name ) );
+		if ( null !== $lock_result && '1' !== (string) $lock_result ) {
 			return VerificationWorkflowResult::failed(
 				VerificationWorkflowResult::MILESTONE_SHAHKAR_PENDING,
 				VerificationFailureCategory::RATE_LIMITED,
@@ -365,33 +368,52 @@ final class VerificationWorkflowService {
 				$profile
 			);
 		}
+		$locked = '1' === (string) $lock_result;
 
-		// 4. Resolve configured Shahkar provider before creating a PENDING attempt.
-		$provider = $this->provider_registry->resolve_shahkar_provider();
-		if ( null === $provider || ! $provider->is_configured() ) {
-			return VerificationWorkflowResult::failed(
-				VerificationWorkflowResult::MILESTONE_MOBILE_VERIFIED,
-				VerificationFailureCategory::PROVIDER_UNAVAILABLE,
-				'WPIG_WORKFLOW_PROVIDER_NOT_CONFIGURED',
-				null,
-				$profile
+		try {
+			$inflight_since_utc = $this->format_utc( $now_unix - 120 );
+			if ( $this->evidence_repository->has_inflight_attempt( VerificationOperation::SHAHKAR, $national_code_hmac, $inflight_since_utc ) ) {
+				return VerificationWorkflowResult::failed(
+					VerificationWorkflowResult::MILESTONE_SHAHKAR_PENDING,
+					VerificationFailureCategory::RATE_LIMITED,
+					'WPIG_WORKFLOW_SHAHKAR_INFLIGHT',
+					null,
+					$profile
+				);
+			}
+
+			// 4. Resolve configured Shahkar provider before creating a PENDING attempt.
+			$provider = $this->provider_registry->resolve_shahkar_provider();
+			if ( null === $provider || ! $provider->is_configured() ) {
+				return VerificationWorkflowResult::failed(
+					VerificationWorkflowResult::MILESTONE_MOBILE_VERIFIED,
+					VerificationFailureCategory::PROVIDER_UNAVAILABLE,
+					'WPIG_WORKFLOW_PROVIDER_NOT_CONFIGURED',
+					null,
+					$profile
+				);
+			}
+
+			$correlation_id = $idempotency_key ?? bin2hex( random_bytes( 16 ) );
+
+			// 5. Persist PENDING attempt BEFORE external HTTP (no DB transaction held during HTTP).
+			$pending_attempt = $this->evidence_repository->create_pending_attempt(
+				$actor_user_id,
+				$profile->identity_version,
+				$profile->mobile_version,
+				$profile->card_version,
+				VerificationOperation::SHAHKAR,
+				$provider->get_provider_slug(),
+				$correlation_id,
+				$national_code_hmac,
+				$now_utc
 			);
+		} finally {
+			if ( $locked ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+				$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+			}
 		}
-
-		$correlation_id = $idempotency_key ?? bin2hex( random_bytes( 16 ) );
-
-		// 5. Persist PENDING attempt BEFORE external HTTP (no DB transaction held during HTTP).
-		$pending_attempt = $this->evidence_repository->create_pending_attempt(
-			$actor_user_id,
-			$profile->identity_version,
-			$profile->mobile_version,
-			$profile->card_version,
-			VerificationOperation::SHAHKAR,
-			$provider->get_provider_slug(),
-			$correlation_id,
-			$national_code_hmac,
-			$now_utc
-		);
 
 		$attempt_id = (int) $pending_attempt->id;
 

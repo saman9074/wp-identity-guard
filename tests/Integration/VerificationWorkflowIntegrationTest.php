@@ -183,8 +183,13 @@ final class VerificationWorkflowIntegrationTest extends TestCase {
 			fn(): string => gmdate( 'Y-m-d H:i:s', $this->now_unix )
 		);
 
-		update_option( SettingsRepository::OPTION_NAME, array( 'default_provider' => $active_provider ) );
-		$settings_repo = new SettingsRepository( $auth_service );
+		$settings_repo = new SettingsRepository(
+			$auth_service,
+			static fn( string $option, mixed $default_val = false ): mixed => array(
+				'default_provider' => $active_provider,
+				'sandbox_mode'     => false,
+			)
+		);
 
 		$shahkar_provider = new class( $shahkar_handler, $shahkar_configured, $active_provider ) implements ShahkarProviderInterface {
 			/** @var callable|null */
@@ -234,7 +239,7 @@ final class VerificationWorkflowIntegrationTest extends TestCase {
 
 		$registry = new ProviderRegistry(
 			$settings_repo,
-			new ProviderCredentialResolver( static fn( string $name ): ?string => str_repeat( 't', 32 ) ),
+			new ProviderCredentialResolver( static fn( string $name ): ?string => 'test-api-ir-token-32-bytes-long!' ),
 			$http_client,
 			true
 		);
