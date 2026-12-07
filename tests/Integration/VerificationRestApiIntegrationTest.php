@@ -250,4 +250,27 @@ final class VerificationRestApiIntegrationTest extends TestCase {
 		self::assertSame( 200, $id_res->get_status() );
 		self::assertSame( VerificationWorkflowResult::MILESTONE_IDENTITY_BOUND, $id_res->get_data()['milestone'] );
 	}
+
+	public function test_rest_security_boundaries_missing_consent_and_invalid_otp(): void {
+		$this->register_controller();
+		wp_set_current_user( $this->user_id );
+
+		// Missing consent blocks OTP request.
+		$otp_res = rest_do_request( new WP_REST_Request( 'POST', '/wpig/v1/verification/mobile/request-otp' ) );
+		self::assertSame( 403, $otp_res->get_status() );
+
+		// Invalid OTP format rejected with 400.
+		$verify_req = new WP_REST_Request( 'POST', '/wpig/v1/verification/mobile/verify-otp' );
+		$verify_req->set_param( 'challenge_id', 1 );
+		$verify_req->set_param( 'otp_code', 'abc' );
+		$verify_res = rest_do_request( $verify_req );
+		self::assertSame( 400, $verify_res->get_status() );
+
+		// Client-supplied user_id override is ignored; unauthenticated remains 401.
+		wp_set_current_user( 0 );
+		$override_req = new WP_REST_Request( 'GET', '/wpig/v1/me/verification-status' );
+		$override_req->set_param( 'user_id', $this->user_id );
+		$override_res = rest_do_request( $override_req );
+		self::assertSame( 401, $override_res->get_status() );
+	}
 }
