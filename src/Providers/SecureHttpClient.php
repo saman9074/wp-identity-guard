@@ -88,6 +88,18 @@ final class SecureHttpClient {
 	 *
 	 * @var callable
 	 */
+	/**
+	 * Whether the default WordPress `wp_remote_post` transport is active.
+	 *
+	 * @var bool
+	 */
+	private bool $using_default_wp_transport;
+
+	/**
+	 * HTTP POST transport callback.
+	 *
+	 * @var callable
+	 */
 	private $http_post_fn;
 
 	/**
@@ -138,7 +150,8 @@ final class SecureHttpClient {
 		int $timeout_seconds = self::DEFAULT_TIMEOUT_SECONDS,
 		?callable $backoff_sleep_fn = null
 	) {
-		$this->http_post_fn = $http_post_fn ?? static function ( string $url, array $args ): mixed {
+		$this->using_default_wp_transport = null === $http_post_fn;
+		$this->http_post_fn               = $http_post_fn ?? static function ( string $url, array $args ): mixed {
 			if ( function_exists( 'wp_remote_post' ) ) {
 				return wp_remote_post( $url, $args );
 			}
@@ -449,6 +462,9 @@ final class SecureHttpClient {
 		}
 
 		if ( ! function_exists( 'add_action' ) || ! function_exists( 'remove_action' ) || ! defined( 'CURLOPT_RESOLVE' ) ) {
+			if ( $this->using_default_wp_transport ) {
+				return array( 'transport_error' => 'dns_pinning_unavailable' );
+			}
 			return ( $this->http_post_fn )( $url, $args );
 		}
 
