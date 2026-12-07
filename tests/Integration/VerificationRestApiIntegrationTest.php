@@ -189,6 +189,7 @@ final class VerificationRestApiIntegrationTest extends TestCase {
 
 		$profile_repo->create_profile( $this->user_id, self::NATIONAL_CODE, self::MOBILE, '1370/01/01', 'Ali' );
 
+		remove_all_actions( 'rest_api_init' );
 		$controller = new VerificationRestController( $workflow, $consent_repo, $settings_repo, $registry );
 		$controller->register_hooks();
 		do_action( 'rest_api_init' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound

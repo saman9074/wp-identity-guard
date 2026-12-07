@@ -106,6 +106,71 @@ final class Plugin {
 			self::$admin_controller->register_hooks();
 		}
 
+		if ( function_exists( 'add_action' ) ) {
+			add_action(
+				'rest_api_init',
+				static function (): void {
+					$wpdb = self::resolve_wpdb();
+					if ( null === $wpdb ) {
+						return;
+					}
+					$keys                = new \WPIG\Security\WordPressKeyProvider();
+					$crypto              = new \WPIG\Security\SodiumCrypto( $keys );
+					$fingerprinter       = new \WPIG\Security\IdentityFingerprinter( $crypto );
+					$authorizer          = new AuthorizationService();
+					$settings_repository = new SettingsRepository( $authorizer );
+					$audit_service       = new AuditService( new AuditRepository( $wpdb ) );
+					$profile_repository  = new \WPIG\Storage\ProfileRepository( $wpdb, $crypto, $keys );
+					$consent_repository  = new \WPIG\Privacy\ConsentRepository( $wpdb );
+					$auth_context        = \WPIG\Security\AuthenticationContext::wordpress_request();
+					$authority_secret    = hash( 'sha256', ( function_exists( 'wp_salt' ) ? wp_salt( 'auth' ) : 'wpig-fallback-salt' ) . '|wpig_authority', true );
+					$profile_boundary    = new \WPIG\Storage\ProfileAccessBoundary( $profile_repository, $authorizer, $authority_secret, null, $audit_service );
+					$evidence_repository = new \WPIG\Verification\VerificationEvidenceRepository( $wpdb );
+					$provider_registry   = new \WPIG\Providers\ProviderRegistry(
+						$settings_repository,
+						new \WPIG\Providers\ProviderCredentialResolver(),
+						new \WPIG\Providers\SecureHttpClient()
+					);
+					$otp_provider        = $provider_registry->resolve_otp_delivery_provider();
+					if ( null === $otp_provider ) {
+						$otp_provider = new \WPIG\Providers\Iran\ApiIrSmsOtpAdapter(
+							new \WPIG\Providers\SecureHttpClient(),
+							new \WPIG\Providers\ProviderCredentialResolver()
+						);
+					}
+					$otp_service      = new \WPIG\Verification\OtpChallengeService(
+						new \WPIG\Verification\OtpChallengeRepository( $wpdb, $fingerprinter, $keys ),
+						$evidence_repository,
+						$profile_boundary,
+						$otp_provider,
+						$fingerprinter,
+						$settings_repository,
+						$audit_service
+					);
+					$workflow_service = new \WPIG\Verification\VerificationWorkflowService(
+						$auth_context,
+						$authorizer,
+						$consent_repository,
+						$profile_repository,
+						$profile_boundary,
+						$otp_service,
+						$evidence_repository,
+						$provider_registry,
+						$audit_service,
+						$fingerprinter,
+						$authority_secret
+					);
+					$rest_controller  = new \WPIG\Rest\VerificationRestController(
+						$workflow_service,
+						$consent_repository,
+						$settings_repository,
+						$provider_registry
+					);
+					$rest_controller->register_routes();
+				}
+			);
+		}
+
 		if ( function_exists( 'add_filter' ) ) {
 			if ( ! function_exists( 'has_filter' ) || false === has_filter( 'wp_privacy_personal_data_exporters', array( self::class, 'register_privacy_exporter' ) ) ) {
 				add_filter( 'wp_privacy_personal_data_exporters', array( self::class, 'register_privacy_exporter' ) );

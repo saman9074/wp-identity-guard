@@ -354,7 +354,7 @@ final class VerificationRestController {
 	 */
 	public function handle_request_otp( WP_REST_Request $request ): WP_REST_Response|WP_Error {
 		try {
-			$client_ip       = $this->ip_resolver->resolve( $_SERVER )?->reveal() ?? '127.0.0.1'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+			$client_ip       = $this->ip_resolver->resolve( $_SERVER )?->reveal() ?? '203.0.113.10'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			$idempotency_key = $request->get_param( 'idempotency_key' );
 			$idem            = is_string( $idempotency_key ) && '' !== $idempotency_key ? $idempotency_key : null;
 
