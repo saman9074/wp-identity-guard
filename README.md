@@ -1,12 +1,12 @@
-# WP Identity Guard (Free) — `v0.2.0-alpha.1`
+# WP Identity Guard (Free) — `v0.3.0-alpha.1`
 
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![PHP: >= 8.3](https://img.shields.io/badge/PHP-%3E%3D%208.3-777bb4.svg)](https://www.php.net/)
 [![WordPress: >= 6.9](https://img.shields.io/badge/WordPress-%3E%3D%206.9-21759b.svg)](https://wordpress.org/)
-[![Status: Alpha Preview](https://img.shields.io/badge/Status-v0.1.0--alpha.1%20(P01%20Foundation)-orange.svg)](CHANGELOG.md)
+[![Status: Interactive Developer Alpha](https://img.shields.io/badge/Status-v0.3.0--alpha.1%20(Interactive%20Alpha)-orange.svg)](CHANGELOG.md)
 
 > [!WARNING]
-> **This is an early development preview. Identity verification providers, OTP delivery, and bank card ownership verification are not yet implemented. Do not use this release for production identity verification.**
+> **Interactive Verification Developer Alpha (`v0.3.0-alpha.1`): Live external provider verification (API.ir / Zohal), CardMatch, and international verification methods are not yet validated or complete. Do not use this release for production identity verification.**
 
 ---
 
@@ -18,11 +18,11 @@
 
 ---
 
-## Current Development Status (`v0.1.0-alpha.1`)
+## Current Development Status (`v0.3.0-alpha.1`)
 
-- **Completed Phase:** **P01 Foundation** (Database schema & locked migrations, `libsodium` AEAD encryption & purpose-separated HMAC-SHA-256 fingerprinting, transactional profile persistence, least-privilege capabilities & authorization boundary, admin settings & readiness diagnostics, append-only audit logging, consent lifecycle, and WordPress personal data exporter/eraser integration).
-- **Not Yet Implemented:** **P02–P05** (SMS OTP delivery and verification challenges, Shahkar mobile-to-national-code provider inquiries, bank card ownership inquiries, REST API endpoints, and end-user account UI integrations).
-- **Readiness State:** Installing and activating `v0.1.0-alpha.1` initializes the database schema and exposes the **WP Admin → Identity Guard** diagnostics and settings screen. The operational readiness status intentionally reports that live verification is disabled (`OPERATIONAL_VERIFICATION_DISABLED` or `ACTION_REQUIRED`) because no verification provider adapters are implemented in P01.
+- **Completed Phases:** **P01 Foundation**, **P02 Verification Backend**, and **P03 Interactive Verification & Integrations** (Admin onboarding & provider configuration, secure authenticated REST API `/wp-json/wp-identity-guard/v1/me/*`, WordPress User Profile UI, `[wp_identity_guard]` shortcode, `wp-identity-guard/verification` Gutenberg block, and optional WooCommerce My Account endpoint).
+- **Not Yet Implemented / Validated:** Live external provider verification against production API.ir/Zohal endpoints, CardMatch bank-card ownership verification, international country packs, and complete Persian/RTL translation catalogs.
+- **Readiness State:** Installing and activating `v0.3.0-alpha.1` initializes the database schema and exposes **WP Admin → Identity Guard** diagnostics, onboarding, and provider configuration. Sensitive verification operations fail closed until `WPIG_ENC_KEY`, `WPIG_ENC_KEY_ID`, `WPIG_HMAC_KEY`, `WPIG_HMAC_KEY_ID`, and provider credentials (`wp-config.php` constants or environment variables) are configured.
 
 ---
 
@@ -86,14 +86,14 @@
 ## Installation Instructions (Alpha Preview)
 
 ### Option 1: Install from the Alpha Release ZIP
-1. Download `wp-identity-guard-v0.2.0-alpha.1.zip` from the release artifacts (or build it locally; see [Development Setup](#development-setup)).
+1. Download `wp-identity-guard-v0.3.0-alpha.1.zip` from the release artifacts (or build it locally; see [Development Setup](#development-setup)).
 2. In WordPress Admin, navigate to **Plugins → Add New Plugin → Upload Plugin**, select the ZIP file, and click **Install Now**.
 3. Activate **WP Identity Guard**.
-4. Navigate to **WP Admin → Identity Guard** to inspect the environment, database schema, and cryptographic key readiness diagnostics.
+4. Navigate to **WP Admin → Identity Guard** to inspect the environment, database schema, provider configuration, and cryptographic key readiness diagnostics.
 
 ### Option 2: Install via WP-CLI
 ```bash
-wp plugin install wp-identity-guard-v0.2.0-alpha.1.zip --activate
+wp plugin install wp-identity-guard-v0.3.0-alpha.1.zip --activate
 ```
 
 ---
@@ -164,7 +164,7 @@ composer validate --strict
 composer lint            # PHP syntax check across all PHP files
 composer cs              # PHP_CodeSniffer (WordPress Coding Standards)
 composer stan            # PHPStan level 6 static analysis
-composer test:unit       # PHPUnit unit test suite (50 tests, 750 assertions)
+composer test:unit       # PHPUnit unit test suite (68 tests, 1175 assertions)
 composer scan:sensitive  # Scan tracked files for accidental secrets or PII patterns
 composer audit           # Composer dependency vulnerability audit
 ```

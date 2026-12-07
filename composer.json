@@ -60,8 +60,8 @@
   },
   "extra": {
     "wpig": {
-      "version": "0.2.0-alpha.1",
-      "status": "v0.2.0-alpha.1 developer preview (P01 Foundation + P02 Verification Backend complete; P03 UI/REST not yet implemented)",
+      "version": "0.3.0-alpha.1",
+      "status": "v0.3.0-alpha.1 interactive verification developer alpha (P01 Foundation + P02 Verification Backend + P03 Admin/REST/UI/WooCommerce)",
       "support-floor": "PHP >= 8.3, WordPress >= 6.9, WooCommerce >= 10.8 (optional) - confirmed D02"
     }
   },

@@ -48,7 +48,7 @@ final class VerificationUiController {
 	 * @param string $plugin_url Base plugin URL (trailing slash optional).
 	 * @param string $version    Plugin version string.
 	 */
-	public function __construct( string $plugin_url = '', string $version = '0.2.0-alpha.1' ) {
+	public function __construct( string $plugin_url = '', string $version = '0.3.0-alpha.1' ) {
 		$this->plugin_url = rtrim( $plugin_url, '/' );
 		$this->version    = $version;
 	}

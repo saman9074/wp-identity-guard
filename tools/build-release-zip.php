@@ -91,6 +91,34 @@ foreach ( $src_iterator as $file_info ) {
 	$allowed_files[] = str_replace( '\\', '/', $rel_path );
 }
 
+$asset_dirs = array(
+	'assets'    => array( 'css', 'js' ),
+	'languages' => array( 'pot', 'po', 'mo', 'json' ),
+);
+
+foreach ( $asset_dirs as $dir_name => $allowed_extensions ) {
+	$abs_dir = $root_dir . '/' . $dir_name;
+	if ( ! is_dir( $abs_dir ) ) {
+		continue;
+	}
+	$dir_iterator = new RecursiveIteratorIterator(
+		new RecursiveDirectoryIterator( $abs_dir, FilesystemIterator::SKIP_DOTS )
+	);
+	foreach ( $dir_iterator as $file_info ) {
+		if ( ! $file_info instanceof SplFileInfo || ! $file_info->isFile() ) {
+			continue;
+		}
+		if ( '.gitkeep' === $file_info->getFilename() ) {
+			continue;
+		}
+		if ( ! in_array( strtolower( $file_info->getExtension() ), $allowed_extensions, true ) ) {
+			continue;
+		}
+		$rel_path        = substr( $file_info->getPathname(), strlen( $root_dir ) + 1 );
+		$allowed_files[] = str_replace( '\\', '/', $rel_path );
+	}
+}
+
 sort( $allowed_files );
 
 if ( file_exists( $output_zip ) ) {
@@ -138,10 +166,17 @@ if ( true !== $verify_zip->open( $output_zip ) ) {
 $forbidden_fragments = array(
 	'/vendor/',
 	'/tests/',
+	'/test-artifacts/',
 	'/tools/',
 	'/docs/',
+	'/build/',
+	'/mu-plugins/',
+	'/node_modules/',
 	'/.git',
+	'/.github',
 	'/.env',
+	'wpig-e2e-harness',
+	'.mjs',
 	'docker-compose',
 	'phpunit.xml',
 	'phpstan.neon',

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-alpha.1] - 2026-12-07
+
+### Added (Phase P03 — Interactive Verification Developer Alpha)
+- **P03-A — Admin Onboarding, Provider Configuration & Diagnostics:**
+  - Native WordPress admin settings, provider selection, safe credential-readiness diagnostics, and configuration guidance in `WP Admin → Identity Guard`.
+- **P03-B — Secure REST API (`WPIG\Rest\VerificationRestController`):**
+  - Authenticated endpoints under `/wp-json/wp-identity-guard/v1/me/*` for verification status, consent submission, OTP request/verification, and Shahkar verification with cookie nonce verification and `Cache-Control: no-store` headers.
+- **P03-C — User Verification UI, Profile, Shortcode & Gutenberg Block (`WPIG\Presentation\VerificationUiController`):**
+  - Shared verification widget (`assets/js/wpig-verification.js`, `assets/css/wpig-verification.css`) with server-authoritative status hydration on page load.
+  - WordPress User Profile verification section, `[wp_identity_guard]` shortcode, and `wp-identity-guard/verification` Gutenberg block (`assets/js/wpig-block-editor.js`).
+- **P03-D — Optional WooCommerce My Account Integration (`WPIG\Integrations\WooCommerce\WooCommerceAccountIntegration`):**
+  - Native `identity-verification` My Account endpoint and navigation item when WooCommerce (`>= 10.8`) is active, with safe fallback when WooCommerce is inactive.
+- **P03-E / P03-F — Browser E2E & Distribution Packaging:**
+  - Real Chrome/Playwright E2E tests (`tests/E2E/browser-smoke.mjs`, `tests/E2E/verification-flow.mjs`) covering Consent → OTP Request → OTP Verify (with replay rejection) → Shahkar Verification → Evidence-backed Identity Binding → Refresh persistence and Gutenberg editor save/reload.
+  - Updated `tools/build-release-zip.php` to package `assets/css/` and `assets/js/` runtime assets while excluding all test harnesses, `tests/`, `test-artifacts/`, and development files.
+
+### Limitations
+- Developer Alpha only; not approved for production identity verification.
+- Live external provider operation (API.ir / Zohal) has not been validated; provider flows were tested against deterministic offline/isolated mocks.
+- Persian/RTL translation catalogs (`.po`/`.mo`) are not yet bundled.
+
 ## [0.2.0-alpha.1] - 2026-12-07
 
 ### Added (Phase P02 — Verification Backend, Developer Alpha Preview)
