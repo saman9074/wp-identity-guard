@@ -40,9 +40,11 @@ One MEDIUM/HIGH transport hardening gap was identified in `SecureHttpClient::dis
 ---
 
 ## 5. Test & Concurrency Evidence
-- **Unit Tests (`composer test:unit`):** `68 tests, 1170 assertions, 0 failures, 0 errors` (includes `SecurityAuditAdversarialTest`).
-- **Integration Tests (Docker WordPress + MariaDB):** `37 tests, 719 assertions, 0 failures, 0 errors` (includes `SecurityAuditConcurrencyIntegrationTest` verifying real multi-connection `mysqli` `GET_LOCK` mutual exclusion).
-- **Live Provider Tests:** `NOT EXECUTED` (offline mocked HTTP transport used by design).
+- **Unit Security Tests (`composer test:unit`):** `68 tests, 1175 assertions, 0 failures, 0 errors` (includes `SecurityAuditAdversarialTest` covering grant replay, cross-user/cross-blog isolation, evidence substitution, invalid seal rejection, boundary expiry, and fail-closed DNS pinning).
+- **WordPress/MariaDB Integration Tests (`phpunit --testsuite integration`):** `37 tests, 721 assertions, 0 failures, 0 errors` (includes `SecurityAuditConcurrencyIntegrationTest`).
+- **Concurrency Evidence Scope:** `SecurityAuditConcurrencyIntegrationTest` tests MariaDB's `GET_LOCK`/`RELEASE_LOCK` mutual exclusion across two independent `mysqli` connections. End-to-end competing `VerificationWorkflowService` HTTP-plus-DB race execution was not run across parallel OS processes; concurrency safety in `VerificationWorkflowService` rests on `GET_LOCK` serialization + `has_inflight_attempt()` + `create_pending_attempt()`.
+- **Mocked Provider Tests:** All Shahkar and SMS OTP provider tests use deterministic offline WordPress HTTP mocks.
+- **Live Provider Verification:** `NOT EXECUTED` (no live SMS or Shahkar requests were sent).
 
 ---
 
