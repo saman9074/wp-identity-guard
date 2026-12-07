@@ -1,189 +1,279 @@
-# WP Identity Guard (Free) — `v0.3.0-alpha.1`
+# WP Identity Guard
+
+**Open-source identity verification workflows for WordPress and WooCommerce.**
 
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
-[![PHP: >= 8.3](https://img.shields.io/badge/PHP-%3E%3D%208.3-777bb4.svg)](https://www.php.net/)
-[![WordPress: >= 6.9](https://img.shields.io/badge/WordPress-%3E%3D%206.9-21759b.svg)](https://wordpress.org/)
-[![Status: Interactive Developer Alpha](https://img.shields.io/badge/Status-v0.3.0--alpha.1%20(Interactive%20Alpha)-orange.svg)](CHANGELOG.md)
+[![PHP >= 8.3](https://img.shields.io/badge/PHP-%3E%3D%208.3-777bb4.svg)](https://www.php.net/)
+[![WordPress >= 6.9](https://img.shields.io/badge/WordPress-%3E%3D%206.9-21759b.svg)](https://wordpress.org/)
+[![WooCommerce >= 10.8 (Optional)](https://img.shields.io/badge/WooCommerce-%3E%3D%2010.8%20(Optional)-7f54b3.svg)](https://woocommerce.com/)
+[![Release: v0.3.0-alpha.1](https://img.shields.io/badge/Release-v0.3.0--alpha.1-orange.svg)](https://github.com/saman9074/wp-identity-guard/releases/tag/v0.3.0-alpha.1)
+[![Status: Developer Alpha](https://img.shields.io/badge/Status-Developer%20Alpha-yellow.svg)](CHANGELOG.md)
+
+WP Identity Guard provides privacy-conscious identity verification infrastructure and user-facing verification workflows directly inside WordPress. Instead of forcing users into a separate external portal, it embeds self-service verification into WordPress Profile screens, shortcodes, Gutenberg blocks, and optionally WooCommerce My Account.
 
 > [!WARNING]
-> **Interactive Verification Developer Alpha (`v0.3.0-alpha.1`): Live external provider verification (API.ir / Zohal), CardMatch, and international verification methods are not yet validated or complete. Do not use this release for production identity verification.**
+> **Developer Alpha (`v0.3.0-alpha.1`) — Not for Production Identity Verification**
+>
+> - This release is an **Interactive Verification Developer Alpha** intended for evaluation, testing, and community contributions.
+> - **It is not approved for production identity verification.**
+> - Live **API.ir** and **Zohal** provider operations have **not** been validated against production endpoints.
+> - All automated E2E and integration tests were executed using deterministic synthetic provider responses and isolated mocks — **zero live SMS or Shahkar requests were sent**.
 
 ---
 
-## Project Introduction
+## Table of Contents
 
-**WP Identity Guard** is an open-source, privacy-conscious identity and bank-card ownership verification plugin for WordPress (with optional WooCommerce integration). It is designed to embed identity verification workflows directly inside existing WordPress account screens (WordPress Profile, WooCommerce My Account, Shortcode, and Gutenberg Block) rather than introducing a separate standalone user dashboard.
-
-**Important Scope Distinction:** WP Identity Guard is **not a payment gateway**, does not process financial transactions, and an identity or card ownership verification record does not prove which payment instrument was used at checkout.
-
----
-
-## Current Development Status (`v0.3.0-alpha.1`)
-
-- **Completed Phases:** **P01 Foundation**, **P02 Verification Backend**, and **P03 Interactive Verification & Integrations** (Admin onboarding & provider configuration, secure authenticated REST API `/wp-json/wp-identity-guard/v1/me/*`, WordPress User Profile UI, `[wp_identity_guard]` shortcode, `wp-identity-guard/verification` Gutenberg block, and optional WooCommerce My Account endpoint).
-- **Not Yet Implemented / Validated:** Live external provider verification against production API.ir/Zohal endpoints, CardMatch bank-card ownership verification, international country packs, and complete Persian/RTL translation catalogs.
-- **Readiness State:** Installing and activating `v0.3.0-alpha.1` initializes the database schema and exposes **WP Admin → Identity Guard** diagnostics, onboarding, and provider configuration. Sensitive verification operations fail closed until `WPIG_ENC_KEY`, `WPIG_ENC_KEY_ID`, `WPIG_HMAC_KEY`, `WPIG_HMAC_KEY_ID`, and provider credentials (`wp-config.php` constants or environment variables) are configured.
-
----
-
-## Features Implemented in P01 Foundation
-
-1. **Versioned Database Schema & Concurrency-Safe Migrations (`WPIG\Storage\SchemaDefinition`, `SchemaMigrator`, `MigrationLock`):**
-   - Six custom per-site InnoDB (`utf8mb4`) tables (`{$wpdb->prefix}wpig_profiles`, `wpig_verifications`, `wpig_cards`, `wpig_otp_challenges`, `wpig_consents`, `wpig_audit_events`).
-   - Session-level MariaDB/MySQL `GET_LOCK()` and owner-token heartbeat option locking prevent concurrent migration races.
-   - Safe activation, non-destructive deactivation, and non-destructive default uninstallation (`D15`).
-2. **Cryptographic Foundation (`WPIG\Security\SodiumCrypto`, `WordPressKeyProvider`, `CanonicalAad`, `SensitiveValue`):**
-   - Authenticated encryption (`sodium_crypto_aead_xchacha20poly1305_ietf`) with 24-byte random nonces and versioned envelopes (`v1:<key_id>:<base64url>`).
-   - 6-segment canonical Associated Data (`wpig|v1|blog:<blog_id>|<entity_type>:<entity_name>|<subject_id>|<key_id>`) binding every ciphertext to its exact blog, table/column (or option), user ID, and key ID.
-   - External key loading from `wp-config.php` constants (`K1`) or environment variables (`K2`) with strict encryption/HMAC key separation and zero fallback to WordPress salts (`AUTH_KEY`, etc.).
-   - Best-effort userland memory hygiene via `SensitiveValue` and `sodium_memzero()`.
-3. **Normalization, Purpose-Separated Fingerprinting & Masking (`WPIG\Security\IdentityNormalizer`, `IdentityFingerprinter`, `DataMasker`):**
-   - Persian (`۰-۹`) and Arabic-Indic (`٠-٩`) digit canonicalization to ASCII.
-   - Iranian 10-digit National ID checksum validation, mobile canonicalization (`09XXXXXXXXX`), Jalali birth date format validation (`YYYY/MM/DD`), and 16-digit Luhn card PAN extraction to safe metadata (`last4` and masked display string only).
-   - Domain-separated keyed `HMAC-SHA-256` fingerprints (`wpig:v1:national_code`, `wpig:v1:mobile`, `wpig:v1:otp_challenge`, `wpig:v1:ip_rate`).
-4. **Transactional Profile Persistence & `D14` Identity Binding (`WPIG\Storage\ProfileRepository`, `ProfileAccessBoundary`):**
-   - Short InnoDB transactions (`START TRANSACTION` / `SELECT ... FOR UPDATE` / `COMMIT` / `ROLLBACK`).
-   - Decoupled monotonic version counters (`identity_version`, `mobile_version`, `card_version`) so card updates do not invalidate mobile or identity verification state.
-   - Separation of permanent account binding (`binding_state = 'BOUND'`, `UNIQUE (bound_national_code_hmac)`) from verification freshness (`identity_state = 'EXPIRED'`). Unverified attempts never reserve a national code, and freshness expiry never auto-releases a bound national code to another user.
-5. **Authentication, Least-Privilege Capabilities & Authorization (`WPIG\Security\AuthenticationContext`, `Capabilities`, `AuthorizationService`, `VerificationAuthorityGrant`):**
-   - Server-derived principal verification (`get_current_user_id()`) preventing client-supplied actor-ID spoofing, with explicit guards for `WP-CLI`, `cron`, and internal system tasks.
-   - Three least-privilege capabilities (`manage_wpig_settings`, `view_wpig_reports`, `review_wpig_verification`) granted by default only to site `administrator` and actively stripped from unprivileged roles (`subscriber`, `customer`, etc.).
-   - Same-process, single-use HMAC-sealed `VerificationAuthorityGrant` tokens required at `ProfileAccessBoundary::bind_verified_identity()`.
-6. **Admin Settings & Readiness Diagnostics (`WPIG\Admin\AdminController`, `SettingsRepository`, `DiagnosticsService`):**
-   - Strict 6-key non-sensitive settings allowlist persisted in `wp_options` (`wpig_settings`) with `autoload = 'no'`.
-   - Operational readiness cards inspecting PHP/WordPress/WooCommerce floors, `ext-sodium`, HTTPS, schema health, and cryptographic key readiness without exposing raw key material.
-7. **Append-Only Security Audit Logging, Consent & WordPress Privacy Integration (`WPIG\Audit\*`, `WPIG\Privacy\*`, `WPIG\Storage\RetentionService`):**
-   - Application-layer append-only audit repository (`wpig_audit_events`) with strict event/outcome/metadata allowlists and automated rejection of raw PII, PANs, OTPs, keys, or ciphertexts.
-   - Versioned user consent tracking (`wpig_consents`) with SHA-256 notice hashing and revocation support.
-   - Integration with WordPress **Tools → Export Personal Data** (masked summaries only) and **Tools → Erase Personal Data** (clears `UNBOUND` PII while retaining `BOUND` anti-abuse bindings and legal-hold records with audit logging).
+- [Product Features](#product-features)
+- [Supported Integrations](#supported-integrations)
+- [Quick Start](#quick-start)
+- [Security Key Configuration](#security-key-configuration)
+- [Provider Configuration](#provider-configuration)
+- [Using the Verification Interface](#using-the-verification-interface)
+- [Verification Flow](#verification-flow)
+- [Requirements and Compatibility](#requirements-and-compatibility)
+- [Architecture and Security](#architecture-and-security)
+- [Privacy and Data Handling](#privacy-and-data-handling)
+- [Testing and Engineering Quality](#testing-and-engineering-quality)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
+- [License](#license)
 
 ---
 
-## Planned Features (Roadmap)
+## Product Features
 
-| Phase | Milestone | Status |
+### WordPress Integration
+- **WordPress Profile Section:** Displays the user's current verification status and self-service workflow directly on their profile screen.
+- **Universal Shortcode:** Embed the verification widget on any post or page with `[wp_identity_guard]`.
+- **Gutenberg Block:** Native **Identity Verification** (`wp-identity-guard/verification`) block for the WordPress block editor.
+- **Optional WooCommerce My Account:** Adds an **Identity Verification** tab (`/my-account/identity-verification/`) when WooCommerce is active, without requiring WooCommerce or modifying checkout/payment flows.
+- **No Standalone Dashboard Required:** Reuses native WordPress authentication and account surfaces.
+
+### Verification Workflows
+- **Explicit Consent:** Requires recorded, purpose-bound user consent before initiating verification steps.
+- **Mobile OTP Request & Verification:** CSPRNG OTP generation, HMAC-SHA-256 storage, attempt limits, cooldowns, and replay rejection.
+- **Supported Shahkar Verification:** Matches Iranian mobile numbers against 10-digit national codes via configured provider adapters.
+- **Evidence-Backed Identity Binding:** Issues single-use authority grants only after verified provider evidence, persisting permanent account bindings (`BOUND`) separately from freshness state.
+- **Server-Authoritative Status & REST API:** Authenticated `wpig/v1` REST endpoints with cookie-nonce protection, `Cache-Control: no-store` headers, and page-reload status hydration.
+
+### Administration
+- **Provider Selection & Settings:** Native **WP Admin → Identity Guard** settings screen with a strict non-sensitive settings allowlist.
+- **Credential Readiness & Safe Diagnostics:** Inspects PHP, WordPress, WooCommerce, HTTPS, database schema, cryptographic key readiness, and provider credential presence without exposing secrets.
+
+### Security Foundations
+- **AEAD Encryption (`libsodium`):** Encrypts sensitive identity attributes (`XChaCha20-Poly1305-IETF`) with 6-segment canonical Associated Data (AAD).
+- **Purpose-Separated HMAC Fingerprints:** Keyed `HMAC-SHA-256` indexing with strict separation from encryption keys and zero fallback to WordPress salts.
+- **Rate Limiting & Concurrency Locks:** Per-user and per-IP hourly limits plus MariaDB/MySQL row and advisory locks (`GET_LOCK()`).
+- **Least-Privilege Authorization:** Custom capabilities (`manage_wpig_settings`, `view_wpig_reports`, `review_wpig_verification`) restricted to administrators by default.
+- **Multisite-Aware Storage Isolation:** Per-site table prefixes and `blog_id` scoping in AAD and database queries (note: network-wide multisite activation is not supported; see [Requirements and Compatibility](#requirements-and-compatibility)).
+- **Data Minimization:** Zero plaintext OTPs or provider credentials in the database or REST responses.
+
+> [!NOTE]
+> **Incomplete / Planned Features:** Bank card ownership verification (**CardMatch**), **international verification methods**, **checkout verification restrictions**, and **live external provider certification** are not implemented in `v0.3.0-alpha.1`.
+
+---
+
+## Supported Integrations
+
+| Integration | Current Status | Notes |
 |---|---|---|
-| **P00** | Repository bootstrap, threat model, OpenAPI snapshot validation & architectural decisions | Completed |
-| **P01** | Core foundation: schema, migrations, `libsodium` crypto, persistence, authorization, admin diagnostics, audit & WP privacy hooks | **Completed (`v0.1.0-alpha.1`)** |
-| **P02** | Mobile OTP challenge service, rate limiting, provider abstraction & Shahkar (`mobile ↔ national_code`) verification | Planned (Next) |
-| **P03** | Bank card ownership verification (`card ↔ national_code + birth_date`) under the `C1` zero-PAN-storage model | Planned |
-| **P04** | End-user UI & native integrations (WordPress Profile, WooCommerce My Account, Shortcode, Gutenberg Block) & REST endpoints | Planned |
-| **P05** | Free v1.0 release hardening, end-to-end tests, localization & packaging | Planned |
+| **WordPress Profile** | Implemented | Verified in PHP integration & Chrome E2E |
+| **Shortcode (`[wp_identity_guard]`)** | Implemented | Verified in PHP integration & Chrome E2E |
+| **Gutenberg Block (`wp-identity-guard/verification`)** | Implemented | Editor insert, save/reload & frontend verified |
+| **WooCommerce My Account** | Implemented (Optional) | Requires WooCommerce `>= 10.8`; safe when disabled |
+| **Authenticated REST API (`wpig/v1`)** | Implemented | Cookie-nonce authenticated self-service routes |
+| **CardMatch (Bank Card Verification)** | Not implemented | Planned for future phase |
+| **Checkout Restrictions** | Not implemented | Not part of Free `v0.3.0-alpha.1` |
+| **International Verification Methods** | Planned | Planned for P04 |
 
 ---
 
-## Requirements
+## Quick Start
 
-- **PHP:** `>= 8.3`
-- **Required PHP Extensions:** `sodium` (`ext-sodium` with `xchacha20poly1305_ietf`), `json`, `mbstring`, `openssl`
-- **WordPress:** `>= 6.9` (Single-site supported in Free v1.0; network-wide Multisite activation is not supported)
-- **Database:** MariaDB `>= 10.6` or MySQL `>= 8.0` (`InnoDB`, `utf8mb4`)
-- **WooCommerce (Optional):** `>= 10.8` (only when WooCommerce integration is used; never a hard dependency)
-- **HTTPS:** Required for live verification workflows
-
----
-
-## Installation Instructions (Alpha Preview)
-
-### Option 1: Install from the Alpha Release ZIP
-1. Download `wp-identity-guard-v0.3.0-alpha.1.zip` from the release artifacts (or build it locally; see [Development Setup](#development-setup)).
-2. In WordPress Admin, navigate to **Plugins → Add New Plugin → Upload Plugin**, select the ZIP file, and click **Install Now**.
-3. Activate **WP Identity Guard**.
-4. Navigate to **WP Admin → Identity Guard** to inspect the environment, database schema, provider configuration, and cryptographic key readiness diagnostics.
+### Option 1: Install via WordPress Admin
+1. Download `wp-identity-guard-v0.3.0-alpha.1.zip` from the [GitHub Releases](https://github.com/saman9074/wp-identity-guard/releases/tag/v0.3.0-alpha.1) page.
+2. Open **WordPress Admin** and navigate to **Plugins → Add New Plugin → Upload Plugin**.
+3. Upload `wp-identity-guard-v0.3.0-alpha.1.zip` and click **Install Now**.
+4. Click **Activate Plugin**.
+5. Open **WP Admin → Identity Guard** to review environment diagnostics, security key readiness, and provider settings.
 
 ### Option 2: Install via WP-CLI
 ```bash
-wp plugin install wp-identity-guard-v0.3.0-alpha.1.zip --activate
+wp plugin install https://github.com/saman9074/wp-identity-guard/releases/download/v0.3.0-alpha.1/wp-identity-guard-v0.3.0-alpha.1.zip --activate
 ```
 
 ---
 
-## Configuration Overview (`K1` / `K2` Cryptographic Keys)
+## Security Key Configuration
 
-WP Identity Guard never stores encryption or HMAC keys in the WordPress database and never falls back to WordPress salts (`AUTH_KEY`, etc.). When keys are not configured, the plugin activates safely and displays `ACTION_REQUIRED` in **WP Admin → Identity Guard**, while all cryptographic operations fail closed.
+WP Identity Guard **never** stores cryptographic keys in `wp_options` and **never** derives keys from WordPress salts (`AUTH_KEY`, `SECURE_AUTH_KEY`, etc.).
 
-To configure keys for development or testing, define distinct 256-bit (32-byte) keys in `wp-config.php` (`K1`, recommended default) or as environment variables (`K2`):
+- **Activation without keys is permitted:** Admin settings and generic status endpoints remain accessible, while all cryptographic and sensitive verification operations **fail closed** until valid keys are configured.
+- **Strict key separation:** `WPIG_ENC_KEY` and `WPIG_HMAC_KEY` must be **distinct** 256-bit (32-byte) high-entropy keys.
+- **Supported encodings:** `base64:<44-character-standard-base64>` (recommended) or a 64-character hexadecimal string.
+- **Key IDs:** `WPIG_ENC_KEY_ID` is required; `WPIG_HMAC_KEY_ID` is recommended (defaults to `hmac_v1` if omitted).
 
+Generate two distinct 256-bit keys via PHP CLI:
+```bash
+php -r 'echo "base64:" . base64_encode(random_bytes(32)) . PHP_EOL;'
+php -r 'echo "base64:" . base64_encode(random_bytes(32)) . PHP_EOL;'
+```
+
+Add them to `wp-config.php` (above `/* That's all, stop editing! */`) or set them as server environment variables:
 ```php
-// Generate two distinct 32-byte random keys via CLI:
-// php -r 'echo "base64:" . base64_encode(random_bytes(32)) . PHP_EOL;'
-
-define( 'WPIG_ENC_KEY', 'base64:<your-32-byte-base64-encryption-key>' );
+define( 'WPIG_ENC_KEY', 'base64:<replace-with-32-byte-base64-encryption-key>' );
 define( 'WPIG_ENC_KEY_ID', 'k2026_01' );
-define( 'WPIG_ENC_KEYS_PREVIOUS', '' ); // Optional JSON map or key_id=base64:... list for rotation
 
-define( 'WPIG_HMAC_KEY', 'base64:<your-distinct-32-byte-base64-hmac-key>' );
+define( 'WPIG_HMAC_KEY', 'base64:<replace-with-distinct-32-byte-base64-hmac-key>' );
 define( 'WPIG_HMAC_KEY_ID', 'h2026_01' );
-define( 'WPIG_HMAC_KEYS_PREVIOUS', '' );
+
+// Optional: read-only previous keys for decryption / lookup during key rotation
+// define( 'WPIG_ENC_KEYS_PREVIOUS', '' );
+// define( 'WPIG_HMAC_KEYS_PREVIOUS', '' );
 ```
 
 > [!CAUTION]
-> - `WPIG_ENC_KEY` and `WPIG_HMAC_KEY` **must be cryptographically distinct** 32-byte keys (`K2` separation).
-> - Never commit `wp-config.php` or real keys to version control.
-> - Losing `WPIG_ENC_KEY` renders encrypted profile attributes permanently undecryptable.
+> - **Never** commit real keys or `wp-config.php` to version control.
+> - **Losing `WPIG_ENC_KEY`** (without retaining it in `WPIG_ENC_KEYS_PREVIOUS`) renders previously encrypted identity attributes permanently undecryptable.
 
 ---
 
-## Security Architecture Overview & Boundaries
+## Provider Configuration
 
-- **Fail-Closed Design (`ADR-004`):** Missing keys, missing `ext-sodium`, unauthenticated actors, missing capabilities, revoked/expired consent, or invalid authority grants cause operations to abort before mutating state.
-- **Data Minimization at Rest (`C1` / `I2`):**
-  - **Bank Cards (`C1`):** Full 16-digit card PANs are never stored in the database (neither in plaintext, encrypted, nor hashed form). Only `card_last4` (`CHAR(4)`) and `masked_pan` (`**** **** **** 1234`) are stored in `wpig_cards` as a display hint.
-  - **Identity Attributes (`I2`):** National code, mobile number, and Jalali birth date are AEAD-encrypted (`XChaCha20-Poly1305-IETF`) with per-column 6-segment AAD (`wpig|v1|blog:<blog_id>|table:wpig_profiles.<column>|<wp_user_id>|<key_id>`). National codes and mobile numbers are indexed via purpose-separated `HMAC-SHA-256`.
-- **Realistic Security Boundaries (No Exaggerated Guarantees):**
-  - **Shared PHP Process:** Because WordPress plugins execute in a shared PHP runtime, a compromised administrator account or malicious co-installed plugin with file/code execution privileges can access `wp-config.php` constants and hook into PHP execution.
-  - **Userland Memory Wiping:** `SensitiveValue` uses `sodium_memzero()` to zero its dedicated string buffer on `wipe()` and destruction, but PHP's Zend Engine copy-on-write string handling cannot guarantee erasure of pre-existing string copies prior to wrapping.
-  - **Application-Layer Append-Only Audit Table:** `AuditRepository` exposes no `UPDATE` operations in PHP, but a database administrator (`DBA`) with direct SQL root access to MariaDB/MySQL can modify database rows unless external log shipping or DB-level privilege separation is used.
+Provider credentials are configured strictly server-side via `wp-config.php` constants or environment variables — never in frontend forms or `wp_options`.
 
----
+| Provider | Supported Capabilities | Credential Constant / Env Var | Live Status |
+|---|---|---|---|
+| **API.ir** (`api_ir`) | Shahkar, Shahkar Lite, SMS OTP | `WPIG_API_IR_TOKEN` | Tested with offline/isolated mocks only (live endpoint unverified) |
+| **Zohal** (`zohal`) | Shahkar | `WPIG_ZOHAL_TOKEN` | Tested with offline/isolated mocks only (live endpoint unverified; no SMS OTP endpoint) |
 
-## Privacy Principles
+Example `wp-config.php` configuration:
+```php
+define( 'WPIG_API_IR_TOKEN', '<replace-with-api-ir-bearer-token>' );
+// define( 'WPIG_ZOHAL_TOKEN', '<replace-with-zohal-bearer-token>' );
+```
 
-- **Explicit Purpose-Bound Consent (`wpig_consents`):** Processing or decrypting identity attributes for verification dispatch requires an active, unrevoked, unexpired consent record bound to the user, site (`blog_id`), notice version, SHA-256 notice hash, and purpose.
-- **Masked-Only Personal Data Export:** WordPress Personal Data Exports include only masked identity summaries (`******1234`, `0912***4567`), verification statuses, and consent timestamps—never raw ciphertexts, HMAC digests, or decrypted PII.
-- **Anti-Abuse Binding Preservation (`D14`):** Personal data erasure clears unverified PII on `UNBOUND` profiles and revokes active consents, while preserving active `BOUND` national-code bindings (`bound_national_code_hmac`) and legal-hold (`REVIEW_REQUIRED`) records to prevent multi-account identity fraud.
-- **Non-Destructive Uninstall Default (`D15`):** Deactivating or uninstalling the plugin preserves tables and audit history by default (`erase_on_uninstall = false`).
+Having a provider selected and credentials present indicates **configuration readiness only** — it does **not** certify live external provider connectivity.
 
 ---
 
-## Development Setup & Testing Instructions
+## Using the Verification Interface
 
-### Prerequisites
-- PHP `>= 8.3` with `ext-sodium`, `ext-mbstring`, `ext-json`, `ext-openssl`
-- Composer `>= 2.7`
-- Docker & Docker Compose (for live WordPress 7.0.2 + MariaDB 10.11.18 integration tests)
+All verification surfaces share the same widget (`assets/js/wpig-verification.js`, `assets/css/wpig-verification.css`) and hydrate authoritative state from the server on load:
 
-### Install Development Dependencies
+- **WordPress Profile:** Authenticated users see the **Identity Verification** section on their WordPress Profile screen (`wp-admin/profile.php`).
+- **Shortcode:** Add `[wp_identity_guard]` to any WordPress page or post to render the self-service workflow for logged-in users.
+- **Gutenberg Block:** In the block editor, search for **Identity Verification** (`wp-identity-guard/verification`) under the **Widgets** category and insert it into any page.
+- **WooCommerce My Account (Optional):** When WooCommerce (`>= 10.8`) is active, an **Identity Verification** item appears in the My Account navigation (`/my-account/identity-verification/`). If the endpoint returns 404 immediately after first activation, visit **Settings → Permalinks** once to refresh rewrite rules. Checkout and payment processing are never modified.
+
+---
+
+## Verification Flow
+
+The currently implemented interactive verification workflow follows this server-enforced sequence:
+
+1. **Authenticate with WordPress:** Anonymous users cannot access self-service verification endpoints.
+2. **Record Explicit Consent:** The user reviews the privacy notice and submits consent (`POST /wp-json/wpig/v1/verification/consent`).
+3. **Request Mobile OTP:** Requests an SMS OTP challenge (`POST /wp-json/wpig/v1/verification/mobile/request-otp`).
+4. **Confirm Mobile Possession:** Submits the OTP code (`POST /wp-json/wpig/v1/verification/mobile/verify-otp`). Replaying a used OTP is rejected.
+5. **Identity Verification Inquiry:** Submits national code and mobile number (`POST /wp-json/wpig/v1/verification/identity/verify`) to the configured Shahkar provider.
+6. **Evidence-Backed Binding:** On a verified match, an internal single-use authority grant binds the identity (`IDENTITY_BOUND`) in `wpig_profiles`.
+7. **Authoritative Status Retrieval:** Refreshing the page queries `GET /wp-json/wpig/v1/me/verification-status` and preserves the completed state.
+
+> [!IMPORTANT]
+> **Phone-number possession verification (OTP) is not equivalent to legal identity verification.** Additionally, WP Identity Guard separates permanent account binding (`BOUND`) from verification freshness (`EXPIRED`), and Iranian Shahkar requirements apply only to Iranian provider adapters — future international methods will use their own regional adapters.
+
+---
+
+## Requirements and Compatibility
+
+- **PHP:** `>= 8.3`
+- **Required PHP Extensions:** `ext-sodium` (with `xchacha20poly1305_ietf`), `ext-json`, `ext-mbstring`, `ext-openssl`
+- **WordPress:** `>= 6.9`
+- **Database:** MariaDB `>= 10.6` or MySQL `>= 8.0` (`InnoDB`, `utf8mb4`)
+- **WooCommerce (Optional):** `>= 10.8`
+- **HTTPS:** Required for live verification workflows
+- **Multisite:** Storage tables, AAD, and queries enforce `blog_id` isolation for single-site and per-site installations, while **network-wide multisite activation is not supported**.
+
+---
+
+## Architecture and Security
+
+WP Identity Guard follows a layered, fail-closed architecture:
+
+- **Native WordPress Integration:** Hooks (`Plugin`, `AdminController`, `VerificationUiController`, `WooCommerceAccountIntegration`) with a built-in PSR-4 autoloader (zero runtime Composer dependencies in the release ZIP).
+- **Secure REST Layer (`WPIG\Rest\VerificationRestController`):** Server-derived user/site context, cookie-nonce enforcement, and `Cache-Control: no-store`.
+- **Domain Workflow & OTP Engine (`WPIG\Verification\*`):** Transactional OTP challenges, state machine, and MariaDB `GET_LOCK` advisory locking.
+- **Hardened Provider Transport (`WPIG\Providers\*`):** HTTPS-only allowlists, SSRF/DNS validation, IP pinning, bounded payloads (`64 KiB`), and `SensitiveValue` memory wiping.
+- **Encrypted Storage & Audit (`WPIG\Storage\*`, `WPIG\Security\*`, `WPIG\Audit\*`):** `XChaCha20-Poly1305-IETF` encryption, keyed HMAC fingerprints, and append-only audit events.
+
+For deeper technical details, see [docs/security-and-architecture.md](docs/security-and-architecture.md) and [docs/releases/v0.3.0-alpha.1-release-readiness.md](docs/releases/v0.3.0-alpha.1-release-readiness.md).
+
+---
+
+## Privacy and Data Handling
+
+- **Purpose-Bound Consent:** Sensitive identity processing requires an active, unrevoked consent record in `wpig_consents`.
+- **Encrypted Storage & HMAC Matching:** Identity attributes are AEAD-encrypted at rest; uniqueness and lookups use keyed `HMAC-SHA-256`.
+- **Data Minimization:** Full card PANs, plaintext OTPs, and API tokens are never stored in the database.
+- **WordPress Privacy Integration:** Hooks into **Tools → Export Personal Data** (masked summaries only) and **Tools → Erase Personal Data** (clears `UNBOUND` PII while retaining `BOUND` anti-abuse bindings).
+- **Audit Logging & Non-Destructive Uninstall:** Security events are logged in `wpig_audit_events`; deactivation and default uninstallation preserve data (`erase_on_uninstall = false`).
+
+> [!NOTE]
+> WP Identity Guard is privacy-conscious software, **not** legal certification or guaranteed GDPR/regulatory compliance. Because WordPress runs in a shared PHP/database environment, a database administrator with direct SQL access or a compromised administrator/plugin with code execution privileges can access runtime memory or configuration constants. Data retention pruning remains disabled by default until legal retention periods are finalized.
+
+---
+
+## Testing and Engineering Quality
+
+Verified baseline for `v0.3.0-alpha.1`:
+
+- **Unit Tests:** `68` PHPUnit tests, `1,175` assertions (`composer test:unit`)
+- **Integration Tests:** `43` WordPress/MariaDB integration tests, `760` assertions (WordPress `7.0.2`, MariaDB `10.11.18`)
+- **Browser E2E:** Real Chrome `158` via `playwright-core` against WordPress `7.0.2` and WooCommerce `11.3.1` (using isolated synthetic mocks; see [P03-E Validation](docs/p03/P03-E-browser-and-woocommerce-validation.md))
+- **Static & Security Gates:** PHPStan Level 6 (`0` errors across `72` files), WordPress Coding Standards (`phpcs`), `composer audit` (`0` advisories), and `composer scan:sensitive` (`0` findings)
+- **Distribution Checks:** Clean ZIP installation, upgrade validation from `v0.2.0-alpha.1`, and RTL layout checks (`0` overflow; `.po`/`.mo` Persian catalogs not yet bundled)
+- **GitHub Actions Status:** Remote GitHub-hosted CI is currently blocked by an account-level billing issue; all quality gates were executed locally and in Docker.
+
+Run local developer checks:
 ```bash
 composer install
-```
-
-### Run Offline & Static Quality Gates
-```bash
 composer validate --strict
-composer lint            # PHP syntax check across all PHP files
-composer cs              # PHP_CodeSniffer (WordPress Coding Standards)
-composer stan            # PHPStan level 6 static analysis
-composer test:unit       # PHPUnit unit test suite (68 tests, 1175 assertions)
-composer scan:sensitive  # Scan tracked files for accidental secrets or PII patterns
-composer audit           # Composer dependency vulnerability audit
-```
-
-### Run WordPress + MariaDB Integration Tests (Docker)
-```bash
-docker compose up -d
-docker compose exec -T -e WPIG_INTEGRATION_BOOTSTRAP=1 \
-  -w /var/www/html/wp-content/plugins/wp-identity-guard \
-  wordpress ./vendor/bin/phpunit --testsuite integration
+composer lint
+composer cs
+composer stan
+composer test:unit
+composer scan:sensitive
+composer audit --no-interaction
+composer build:zip
 ```
 
 ---
 
-## Contributing & Security Reporting
+## Roadmap
 
-- Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening issues or pull requests.
-- **Never** submit real national codes, mobile numbers, bank card numbers, birth dates, OTPs, or API keys in issues, pull requests, or test fixtures. Use synthetic test data only.
-- To report a security vulnerability privately, follow the instructions in [SECURITY.md](SECURITY.md).
+- **P01 — Foundation:** Completed (`v0.1.0-alpha.1`)
+- **P02 — Verification Backend:** Completed (`v0.2.0-alpha.1`)
+- **P03 — Admin UX, REST API, WordPress UI, WooCommerce & Browser E2E:** Completed for Developer Alpha (`v0.3.0-alpha.1`)
+- **P04 — International Free Capabilities:** Planned
+- **Future — CardMatch & Additional Providers:** Not implemented
+
+The long-term objective of WP Identity Guard Free is a genuinely useful, globally applicable, open-source identity verification plugin for WordPress — regional adapters like Shahkar are modular provider implementations, not global assumptions.
+
+---
+
+## Contributing
+
+Contributions are welcome! Please review:
+- [CONTRIBUTING.md](CONTRIBUTING.md)
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- [SECURITY.md](SECURITY.md) (for private security vulnerability reporting)
+- [LICENSE](LICENSE)
+
+Areas where help is especially valuable: testing, documentation, translations (`.pot`/`.po`/`.mo` catalogs), accessibility, international verification adapters, and security reviews.
+
+> [!CAUTION]
+> **Never** post real national codes, mobile numbers, bank card numbers, OTPs, or API tokens in GitHub issues, pull requests, or test fixtures. Always use synthetic test data.
 
 ---
 
@@ -191,4 +281,4 @@ docker compose exec -T -e WPIG_INTEGRATION_BOOTSTRAP=1 \
 
 Copyright (C) 2026 ArcaneTeam and contributors.
 
-WP Identity Guard is free software, released under the terms of the **GNU General Public License v2.0 or later** (`GPL-2.0-or-later`). See [LICENSE](LICENSE) for the full license text.
+WP Identity Guard is free software licensed under the **GNU General Public License v2.0 or later** (`GPL-2.0-or-later`). See [LICENSE](LICENSE) for details.
