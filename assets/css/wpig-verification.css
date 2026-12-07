@@ -1,0 +1,77 @@
+.wpig-verification-widget {
+	max-width: 34rem;
+	margin-block: 1.5rem;
+	padding: 1.25rem;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	background: #ffffff;
+	color: #1d2327;
+	font-size: 0.95rem;
+	line-height: 1.5;
+}
+
+.wpig-verification-widget[dir="rtl"] {
+	text-align: start;
+}
+
+.wpig-verification-widget__title {
+	margin-block: 0 0.75rem;
+	font-size: 1.15rem;
+	font-weight: 600;
+}
+
+.wpig-verification-widget__status {
+	margin-block: 0.75rem;
+	padding: 0.65rem 0.85rem;
+	border-inline-start: 4px solid #2271b1;
+	background: #f0f6fc;
+}
+
+.wpig-verification-widget__status--error {
+	border-inline-start-color: #d63638;
+	background: #fcf0f1;
+}
+
+.wpig-verification-widget__status--success {
+	border-inline-start-color: #00a32a;
+	background: #edfaef;
+}
+
+.wpig-verification-widget__step {
+	margin-block: 1rem;
+}
+
+.wpig-verification-widget__field {
+	margin-block: 0.65rem;
+}
+
+.wpig-verification-widget__field label {
+	display: block;
+	margin-block-end: 0.25rem;
+	font-weight: 600;
+}
+
+.wpig-verification-widget__field input[type="text"],
+.wpig-verification-widget__field input[type="tel"] {
+	width: 100%;
+	max-width: 22rem;
+	padding: 0.45rem 0.6rem;
+	border: 1px solid #8c8f94;
+	border-radius: 3px;
+}
+
+.wpig-verification-widget__button {
+	display: inline-block;
+	padding: 0.5rem 1rem;
+	border: 1px solid #2271b1;
+	border-radius: 3px;
+	background: #2271b1;
+	color: #ffffff;
+	cursor: pointer;
+	font-weight: 600;
+}
+
+.wpig-verification-widget__button:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}

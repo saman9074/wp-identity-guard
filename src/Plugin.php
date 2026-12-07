@@ -106,6 +106,12 @@ final class Plugin {
 			self::$admin_controller->register_hooks();
 		}
 
+		$ui_controller = new \WPIG\Presentation\VerificationUiController(
+			defined( 'WPIG_PLUGIN_FILE' ) && function_exists( 'plugins_url' ) ? (string) plugins_url( '', WPIG_PLUGIN_FILE ) : '',
+			defined( 'WPIG_VERSION' ) ? (string) WPIG_VERSION : '0.2.0-alpha.1'
+		);
+		$ui_controller->register_hooks();
+
 		if ( function_exists( 'add_action' ) ) {
 			add_action(
 				'rest_api_init',
