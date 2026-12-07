@@ -394,7 +394,8 @@ final class VerificationWorkflowService {
 				);
 			}
 
-			$correlation_id = $idempotency_key ?? bin2hex( random_bytes( 16 ) );
+			$attempt_idempotency_key = $idempotency_key ?? bin2hex( random_bytes( 32 ) );
+			$correlation_id          = $this->generate_uuid_v4();
 
 			// 5. Persist PENDING attempt BEFORE external HTTP (no DB transaction held during HTTP).
 			$pending_attempt = $this->evidence_repository->create_pending_attempt(
@@ -404,7 +405,7 @@ final class VerificationWorkflowService {
 				$profile->card_version,
 				VerificationOperation::SHAHKAR,
 				$provider->get_provider_slug(),
-				$correlation_id,
+				$attempt_idempotency_key,
 				$national_code_hmac,
 				$now_utc
 			);
@@ -426,8 +427,8 @@ final class VerificationWorkflowService {
 				$profile->mobile_version,
 				$normalized_national_code,
 				$normalized_mobile,
-				$national_code_hmac,
-				$correlation_id
+				$correlation_id,
+				$attempt_idempotency_key
 			)
 		);
 
@@ -700,6 +701,24 @@ final class VerificationWorkflowService {
 		}
 
 		return VerificationWorkflowResult::MILESTONE_MOBILE_VERIFIED;
+	}
+
+	/**
+	 * Generate a canonical UUID v4 string.
+	 */
+	private function generate_uuid_v4(): string {
+		$bytes    = random_bytes( 16 );
+		$bytes[6] = chr( ( ord( $bytes[6] ) & 0x0f ) | 0x40 );
+		$bytes[8] = chr( ( ord( $bytes[8] ) & 0x3f ) | 0x80 );
+		$hex      = bin2hex( $bytes );
+		return sprintf(
+			'%s-%s-%s-%s-%s',
+			substr( $hex, 0, 8 ),
+			substr( $hex, 8, 4 ),
+			substr( $hex, 12, 4 ),
+			substr( $hex, 16, 4 ),
+			substr( $hex, 20, 12 )
+		);
 	}
 
 	/**

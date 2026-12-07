@@ -62,7 +62,7 @@ final class VerificationWorkflowIntegrationTest extends TestCase {
 		parent::setUp();
 		global $wpdb;
 		$this->wpdb     = $wpdb;
-		$this->now_unix = (int) strtotime( '2026-12-06 12:00:00 UTC' );
+		$this->now_unix = time();
 
 		$migrator = new SchemaMigrator( $this->wpdb );
 		$migrator->migrate();
@@ -239,7 +239,10 @@ final class VerificationWorkflowIntegrationTest extends TestCase {
 
 		$registry = new ProviderRegistry(
 			$settings_repo,
-			new ProviderCredentialResolver( static fn( string $name ): ?string => 'test-api-ir-token-32-bytes-long!' ),
+			new ProviderCredentialResolver(
+				static fn( string $name ): ?string => ProviderCredentialResolver::CONST_API_IR_TOKEN === $name ? 'synth_int_api_ir_token_1234567890abcdef' : null,
+				static fn( string $name ): ?string => null
+			),
 			$http_client,
 			true
 		);
