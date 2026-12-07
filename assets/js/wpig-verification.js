@@ -58,6 +58,24 @@
 		var mobileInput = root.querySelector('[data-wpig-input="mobile"]');
 		var challengeId = 0;
 
+		if (statusEl) {
+			apiFetch('/me/verification-status', 'GET')
+				.then(function (data) {
+					if (data && data.milestone === 'IDENTITY_BOUND') {
+						setStatus(statusEl, config.i18n.identityBound, 'success');
+						if (consentBtn) consentBtn.disabled = true;
+						if (reqOtpBtn) reqOtpBtn.disabled = true;
+						if (verifyOtpBtn) verifyOtpBtn.disabled = true;
+						if (verifyIdBtn) verifyIdBtn.disabled = true;
+					} else if (data && data.milestone === 'MOBILE_VERIFIED') {
+						setStatus(statusEl, config.i18n.otpVerified, 'success');
+					}
+				})
+				.catch(function () {
+					// Preserve server-rendered fallback status on transient error.
+				});
+		}
+
 		if (consentBtn && consentBox) {
 			consentBtn.addEventListener('click', function () {
 				if (!consentBox.checked) {
